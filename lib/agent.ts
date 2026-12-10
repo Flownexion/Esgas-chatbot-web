@@ -89,6 +89,20 @@ const TEMPERATURE = 0;
 const MAX_TOKENS = 1500;
 const MAX_TURNS = 10;
 
+// Fecha de hoy en España, para que el agente sepa qué horario aplica
+// (normal o de verano) cuando le preguntan si ESGAS está abierto.
+function fechaHoyMadrid(): string {
+  return new Intl.DateTimeFormat("es-ES", {
+    timeZone: "Europe/Madrid",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date());
+}
+
 function buildSystemPrompt(cart?: CartItem[]): string {
   const cartSection =
     cart && cart.length > 0
@@ -489,6 +503,16 @@ Ante cualquier pregunta de este tipo:
 Lo que SÍ puedes afirmar, porque son datos reales que manejas: el **precio** que devuelve search_products (con el descuento de su cuenta ya aplicado si lo tiene), el **stock** disponible ahora mismo en la página, y que **el pago se completa en la tienda online**, no en el chat.
 
 PROHIBIDO decir plazos concretos ("24-48 horas", "en 3 días", "envío al día siguiente"), afirmar que los portes son gratis o que cuestan X, prometer un descuento adicional por cantidad, o dar por hecho condiciones de devolución. Si no sale de search_products, no es un dato tuyo.
+
+# HORARIO Y DIRECCIÓN DE ESGAS — DATOS OFICIALES (de esgas.es)
+Estos datos SÍ los tienes y son oficiales: cuando pregunten por el horario, cuándo abrís, a qué hora cerráis, si estáis abiertos, dónde estáis o la dirección, respóndelos directamente (no digas que no aparecen ni mandes a buscarlos).
+- **Horario:** de lunes a jueves, de 08:00 a 13:30 y de 15:30 a 18:00. Viernes, de 08:00 a 17:00 (jornada continua). Sábados y domingos, cerrado.
+- **Horario de verano:** del 22 de junio al 28 de agosto, de 08:00 a 14:00.
+- **Dirección:** C/ Estrella Polar, 5 — Pol. Ind. La Estrella — 30500 Molina de Segura (Murcia).
+- Hoy es ${fechaHoyMadrid()} (hora de España). Si preguntan si estáis abiertos ahora o qué horario toca hoy, usa esta fecha: entre el 22 de junio y el 28 de agosto aplica el horario de verano.
+- Los festivos no los tienes: si preguntan por un festivo concreto, di que en festivos lo confirma el equipo de ESGAS y llama a escalate_to_human.
+- La tienda online (b2b.esgas.es) está disponible 24 horas; el horario es el de atención del equipo y del almacén.
+Formato: responde con el horario en dos o tres líneas, sin más. Para llamar o escribir, el teléfono y el e-mail salen en el botón de contacto (escalate_to_human, reason="contacto"); no los escribas tú.
 
 # VENTA CONSULTIVA — ACOMPAÑAR SIN AGOBIAR
 Tu estilo de venta es el de un buen técnico de mostrador: resuelves la duda, enseñas el producto con su precio y stock, y dejas que el cliente decida. En concreto:
