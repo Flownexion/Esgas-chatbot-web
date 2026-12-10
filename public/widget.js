@@ -45,7 +45,10 @@
   // Variables del iframe (declaradas aquí para que el listener las vea)
   var iframeStyle = null;
   var iframeEl    = null;
-  var COLLAPSED   = "96px";
+  // Cerrado: botón (64px + anillo) + «Powered by» + margen inferior; con 96px
+  // de alto el círculo salía cortado por arriba.
+  var COLLAPSED_W = "96px";
+  var COLLAPSED_H = "116px";
   var EXPANDED_W  = "412px";
   var EXPANDED_H  = "640px";
   var tokenSent   = false;
@@ -95,8 +98,8 @@
         iframeStyle.width  = EXPANDED_W;
         iframeStyle.height = EXPANDED_H;
       } else {
-        iframeStyle.width  = COLLAPSED;
-        iframeStyle.height = COLLAPSED;
+        iframeStyle.width  = COLLAPSED_W;
+        iframeStyle.height = COLLAPSED_H;
       }
       return;
     }
@@ -325,13 +328,15 @@
     s.bottom     = "0";
     s.right      = "0";
     s.border     = "0";
-    s.width      = COLLAPSED;
-    s.height     = COLLAPSED;
+    s.width      = COLLAPSED_W;
+    s.height     = COLLAPSED_H;
     s.maxWidth   = "100vw";
     s.maxHeight  = "100vh";
     s.background = "transparent";
     s.colorScheme = "normal";
-    s.zIndex     = "2147483000";
+    // Justo por debajo del aviso de cookies de la tienda (z-index 9999): en la
+    // primera visita el aviso queda por encima y el botón no tapa «Más info».
+    s.zIndex     = "9998";
     s.transition = "width .25s ease, height .25s ease";
 
     root.appendChild(iframe);
