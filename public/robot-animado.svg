@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -20 240 240" width="240" height="240" role="img" aria-label="Técnico de ESGAS">
+  <!-- El robot del chat (components/RealisticRobot.tsx) como imagen suelta y
+       animada, para el bloque que widget.js pone en la portada de la tienda. -->
+  <style>
+    .brazo { animation: saludo 1s infinite; transform-box: fill-box; transform-origin: center; }
+    .parpadeo { animation: pulso 2s cubic-bezier(.4,0,.6,1) infinite; }
+    @keyframes saludo {
+      0%, 100% { transform: translateY(-14%); animation-timing-function: cubic-bezier(.8,0,1,1); }
+      50% { transform: none; animation-timing-function: cubic-bezier(0,0,.2,1); }
+    }
+    @keyframes pulso { 50% { opacity: .5; } }
+    @media (prefers-reduced-motion: reduce) { .brazo, .parpadeo { animation: none; } }
+  </style>
+  <defs>
+    <linearGradient id="blanco" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E2E8F0"/></linearGradient>
+    <linearGradient id="logoA" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#00D1FF"/><stop offset="100%" stop-color="#0070FF"/></linearGradient>
+    <linearGradient id="logoB" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#7C3AED"/><stop offset="100%" stop-color="#A855F7"/></linearGradient>
+    <filter id="brillo" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#00D1FF" flood-opacity=".4"/></filter>
+  </defs>
+  <g filter="url(#brillo)">
+    <g transform="translate(0, 10)">
+      <rect x="82" y="165" width="12" height="15" rx="6" fill="#94A3B8"/>
+      <rect x="106" y="165" width="12" height="15" rx="6" fill="#94A3B8"/>
+    </g>
+    <path d="M65 130 Q45 140 50 160" fill="none" stroke="#94A3B8" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="50" cy="160" r="6" fill="#64748B"/>
+    <g class="brazo">
+      <path d="M135 130 Q165 110 155 85" fill="none" stroke="#94A3B8" stroke-width="10" stroke-linecap="round"/>
+      <circle cx="155" cy="85" r="8" fill="#64748B"/>
+      <g class="parpadeo"><path d="M170 70 L180 60 M175 90 L190 95 M160 65 L165 50" stroke="#00D1FF" stroke-width="2" stroke-linecap="round"/></g>
+    </g>
+    <rect x="65" y="115" width="70" height="55" rx="25" fill="url(#blanco)"/>
+    <g transform="translate(82, 128) scale(0.18)">
+      <path d="M0 20 L180 0 L200 40 L20 60 Z" fill="url(#logoA)"/>
+      <path d="M20 65 L200 45 L180 85 L0 105 Z" fill="url(#logoB)"/>
+      <path d="M40 110 L160 100 L120 180 L80 180 Z" fill="url(#logoA)"/>
+    </g>
+    <rect x="45" y="30" width="110" height="95" rx="45" fill="url(#blanco)"/>
+    <rect x="55" y="45" width="90" height="55" rx="25" fill="#0F172A"/>
+    <g class="parpadeo">
+      <circle cx="82" cy="70" r="10" fill="#00D1FF"/>
+      <circle cx="118" cy="70" r="10" fill="#00D1FF"/>
+      <circle cx="85" cy="67" r="3" fill="#fff" fill-opacity=".8"/>
+      <circle cx="121" cy="67" r="3" fill="#fff" fill-opacity=".8"/>
+    </g>
+    <path d="M90 88 Q100 95 110 88" fill="none" stroke="#00D1FF" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+    <line x1="100" y1="30" x2="100" y2="10" stroke="#94A3B8" stroke-width="4"/>
+    <circle cx="100" cy="10" r="6" fill="#00D1FF">
+      <animate attributeName="r" values="5;8;5" dur="1.2s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0.6;1;0.6" dur="1.2s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg>

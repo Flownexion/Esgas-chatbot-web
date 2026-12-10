@@ -145,10 +145,19 @@ export default function ChatWidget({
 
   // Permite abrir el chat desde fuera del widget (p.ej. el robot grande del
   // hero de la landing dispara este evento al pincharlo).
+  // Dentro del iframe de la tienda, widget.js manda "esgas-abrir-chat" cuando
+  // el cliente pincha el robot de la portada de ESGAS.
   useEffect(() => {
     const openChat = () => setOpen(true);
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === window.parent && event.data?.type === "esgas-abrir-chat") setOpen(true);
+    };
     window.addEventListener("esgas-open-chat", openChat);
-    return () => window.removeEventListener("esgas-open-chat", openChat);
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("esgas-open-chat", openChat);
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   const isLocked   = requireAuth && isInIframe && tokenChecked && !identityToken && !customerId && !customerEmail;

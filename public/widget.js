@@ -343,8 +343,71 @@
     document.body.appendChild(root);
   }
 
+  // ─── Robot de la portada ───────────────────────────────────────────────
+  // Solo en la página de inicio de la tienda: robot animado + «¿Dudas
+  // técnicas…? Pincha aquí y habla con el técnico», justo antes del bloque
+  // «BIENVENIDO». Toma la letra de la tienda (Poppins) y su azul. Si la
+  // portada cambia y no se encuentra el sitio, no se pone nada (el botón
+  // flotante sigue funcionando igual).
+  function abrirChat() {
+    if (iframeEl && iframeEl.contentWindow) {
+      iframeEl.contentWindow.postMessage({ type: "esgas-abrir-chat" }, ORIGIN);
+    }
+  }
+
+  function bloquePortada() {
+    if (document.body.id !== "index" || document.getElementById("esgas-chat-portada")) return;
+    var zona = document.querySelector("#content.page-home");
+    if (!zona) return;
+    var antes = document.getElementById("custom-text");
+    if (!antes || antes.parentNode !== zona) antes = zona.firstElementChild;
+
+    var azul = "#3ea3ba";
+    var caja = document.createElement("div");
+    caja.id = "esgas-chat-portada";
+    caja.setAttribute("style", "display:flex;justify-content:center;margin:48px 0 40px;padding:0 15px;");
+
+    // Un div con rol de botón y no un <button>: el tema de la tienda decora
+    // todos los <button> (bordes, muescas) y aquí no queremos nada de eso.
+    var boton = document.createElement("div");
+    boton.setAttribute("role", "button");
+    boton.tabIndex = 0;
+    boton.setAttribute("aria-label", "Abrir el chat del técnico de ESGAS");
+    boton.setAttribute("style",
+      "display:flex;flex-direction:column;align-items:center;gap:14px;background:none;border:0;padding:0;" +
+      "cursor:pointer;font:inherit;color:#666;text-align:center;max-width:680px;outline:none;");
+
+    var robot = document.createElement("img");
+    robot.src = ORIGIN + "/robot-animado.svg";
+    robot.alt = "";
+    robot.width = 150;
+    robot.height = 150;
+    robot.setAttribute("style", "width:150px;height:150px;transition:transform .2s ease;");
+
+    var texto = document.createElement("span");
+    texto.setAttribute("style", "font-size:17px;line-height:1.7;font-weight:500;");
+    texto.innerHTML =
+      "¿Dudas técnicas sobre un producto o quieres gestionar tu pedido?<br>" +
+      "<span style=\"color:" + azul + ";font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;\">Pincha aquí</span>" +
+      " y habla con el técnico.";
+
+    boton.addEventListener("mouseenter", function () { robot.style.transform = "scale(1.05)"; });
+    boton.addEventListener("mouseleave", function () { robot.style.transform = ""; });
+    boton.addEventListener("click", abrirChat);
+    boton.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); abrirChat(); }
+    });
+
+    boton.appendChild(robot);
+    boton.appendChild(texto);
+    caja.appendChild(boton);
+    if (antes) zona.insertBefore(caja, antes);
+    else zona.appendChild(caja);
+  }
+
   function start() {
     build();
+    bloquePortada();
     handleAddFromHash();
   }
 
