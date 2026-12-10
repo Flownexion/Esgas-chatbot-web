@@ -1,14 +1,11 @@
 import Link from "next/link";
-import { headers } from "next/headers";
 import { datosPanel, conversacion } from "@/lib/panel";
 import { TextoBot, textoPlano } from "@/components/panel/TextoBot";
 
 // Panel privado del chat (usuario y contraseña, ver middleware.ts).
-// Dos vistas según quién entra:
-// - ESGAS: lo comercial — qué se pregunta, qué acaba en carrito, quién pide
-//   contacto y cada conversación leída como la vio el cliente.
-// - Flownexion: además, lo que sirve para mejorar el bot — consultas sin
-//   resolver, valoraciones, tiempos, errores técnicos y coste.
+// Misma vista para ESGAS y Flownexion: todo es transparente — lo comercial
+// (consultas, carrito, contactos) y lo que sirve para mejorar el bot (consultas
+// sin resolver, valoraciones, tiempos, errores técnicos y coste).
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Panel del chat · ESGAS", robots: { index: false, follow: false } };
@@ -26,7 +23,6 @@ const euros = (v: unknown) =>
   Number.isFinite(Number(v)) ? `${Number(v).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : "";
 const segundos = (ms: unknown) => `${((Number(ms) || 0) / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })} s`;
 
-const esInterno = () => headers().get("x-panel-usuario") === "flownexion";
 
 function Tarjeta({ titulo, valor, nota }: { titulo: string; valor: string | number; nota?: string }) {
   return (
@@ -70,9 +66,8 @@ const Etiqueta = ({ children, tono = "gris" }: { children: React.ReactNode; tono
 
 export default async function Panel({ searchParams }: { searchParams: { dias?: string; sesion?: string } }) {
   const dias = Math.min(365, Math.max(1, Number(searchParams.dias) || 30));
-  const interno = esInterno();
 
-  if (searchParams.sesion) return <VistaConversacion id={searchParams.sesion} dias={dias} interno={interno} />;
+  if (searchParams.sesion) return <VistaConversacion id={searchParams.sesion} dias={dias} />;
 
   let d: Awaited<ReturnType<typeof datosPanel>> = null;
   let fallo = "";
@@ -89,7 +84,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
           <div>
             <h1 className="text-xl font-bold text-gray-900">Panel del chat técnico · ESGAS</h1>
             <p className="text-sm text-gray-500">
-              {dias === 1 ? "Hoy" : `Últimos ${dias} días`} · datos al momento{interno ? " · vista Flownexion" : ""}
+              {dias === 1 ? "Hoy" : `Últimos ${dias} días`} · datos al momento
             </p>
           </div>
           <nav className="flex gap-1 text-sm">
@@ -107,7 +102,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
 
         {!d ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-            {interno && fallo ? `No se ha podido leer el registro: ${fallo}` : "Los datos del panel no están disponibles en este momento."}
+            {fallo ? `No se ha podido leer el registro: ${fallo}` : "Los datos del panel no están disponibles en este momento."}
           </p>
         ) : (
           <>
@@ -121,8 +116,8 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
               <Tarjeta titulo="Fichas PDF descargadas" valor={d.kpi.pdfs} />
             </div>
 
-            {/* Para mejorar el bot: solo Flownexion */}
-            {interno && (
+            {/* Para mejorar el bot */}
+            <>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
                 <Tarjeta titulo="Sin resolver" valor={d.kpi.sinRespuesta} nota={`${pct(d.kpi.sinRespuesta, d.kpi.mensajes)} de las preguntas`} />
                 <Tarjeta titulo="Ofreció contacto" valor={d.kpi.escalados} nota={`${pct(d.kpi.escalados, d.kpi.mensajes)} de las respuestas`} />
@@ -134,7 +129,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
                   nota={`${d.kpi.mensajes ? (d.kpi.costeUsd / d.kpi.mensajes).toFixed(3) : "0"} $ por pregunta · ${d.kpi.pctCache} % en caché`}
                 />
               </div>
-            )}
+            </>
 
             <Seccion titulo="Conversaciones por día">
               {(() => {
@@ -230,7 +225,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
               )}
             </Seccion>
 
-            {interno && (
+            <>
               <Seccion
                 titulo={`Consultas sin resolver (${d.sinRespuesta.length})`}
                 nota="Lista de trabajo: cada una es un dato que falta en el glosario o en el catálogo, o una regla que ajustar."
@@ -257,9 +252,9 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
                   <Vacio texto="Ninguna. 👍" />
                 )}
               </Seccion>
-            )}
+            </>
 
-            {interno && (
+            <>
               <Seccion titulo="Respuestas valoradas con 👎">
                 {d.valoracionesNo.length ? (
                   <ul className="divide-y divide-gray-100 text-sm">
@@ -278,7 +273,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
                   <Vacio />
                 )}
               </Seccion>
-            )}
+            </>
 
             <Seccion
               titulo="Conversaciones recientes"
@@ -294,7 +289,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
                       </Link>
                       <span className="flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
                         {c.carrito && <Etiqueta tono="verde">🛒 carrito</Etiqueta>}
-                        {interno && c.sin_respuesta > 0 && <Etiqueta tono="rojo">{c.sin_respuesta} sin resolver</Etiqueta>}
+                        {c.sin_respuesta > 0 && <Etiqueta tono="rojo">{c.sin_respuesta} sin resolver</Etiqueta>}
                         {c.cliente && <Etiqueta tono="azul">{c.cliente}</Etiqueta>}
                         <span>
                           {c.turnos} pregunta{c.turnos === 1 ? "" : "s"} · {fecha(c.inicio)}
@@ -308,7 +303,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
               )}
             </Seccion>
 
-            {interno && (
+            <>
               <Seccion titulo={`Errores técnicos (${d.errores.length})`}>
                 {d.errores.length ? (
                   <ul className="divide-y divide-gray-100 text-sm">
@@ -326,7 +321,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
                   <Vacio texto="Ninguno." />
                 )}
               </Seccion>
-            )}
+            </>
           </>
         )}
       </div>
@@ -345,17 +340,17 @@ const textoLineas = (ls: Linea[]) =>
   ls.map((l) => `${l.uds ?? "?"} uds de ${l.ref}${l.precio ? ` (${euros(l.precio)}/ud)` : ""}`).join(", ");
 
 /** Lo que hizo el cliente, en una frase. null = no se enseña en esta vista. */
-function describirEvento(tipo: string, datos: unknown, interno: boolean): { icono: string; texto: string } | null {
+function describirEvento(tipo: string, datos: unknown): { icono: string; texto: string } | null {
   const d = (datos && typeof datos === "object" ? datos : {}) as Datos;
   switch (tipo) {
     case "anadir_carrito": {
       const ls = textoLineas(lineasDe(d));
       return d.confirmado === false
-        ? { icono: "🛒", texto: `Pulsó «Añadir al carrito»: ${ls}${interno ? " · la tienda no lo pudo confirmar (cliente sin sesión iniciada)" : ""}` }
+        ? { icono: "🛒", texto: `Pulsó «Añadir al carrito»: ${ls} · la tienda no lo pudo confirmar (cliente sin sesión iniciada)` }
         : { icono: "🛒", texto: `Añadió al carrito ${ls}` };
     }
     case "anadir_error":
-      return interno ? { icono: "⚠️", texto: `La tienda no confirmó el añadido: ${textoLineas(lineasDe(d))}` } : null;
+      return { icono: "⚠️", texto: `La tienda no confirmó el añadido: ${textoLineas(lineasDe(d))}` };
     case "tramitar":
       return { icono: "✅", texto: `Pulsó «Tramitar pedido»${d.uds ? ` · ${d.uds} uds` : ""}${d.subtotal ? ` · ${euros(d.subtotal)} sin IVA` : ""}` };
     case "pdf":
@@ -370,23 +365,22 @@ function describirEvento(tipo: string, datos: unknown, interno: boolean): { icon
     case "contacto_datos":
       return { icono: "📇", texto: `Dejó sus datos de contacto${d.consulta ? ` · «${d.consulta}»` : ""}` };
     case "valoracion":
-      if (!interno) return null;
       return d.voto === "no"
         ? { icono: "👎", texto: `Valoró mal la respuesta${d.comentario ? `: «${d.comentario}»` : ""}` }
         : { icono: "👍", texto: "Valoró bien la respuesta" };
     default:
-      return interno ? { icono: "•", texto: `${tipo} ${JSON.stringify(d)}` } : null;
+      return { icono: "•", texto: `${tipo} ${JSON.stringify(d)}` };
   }
 }
 
-async function VistaConversacion({ id, dias, interno }: { id: string; dias: number; interno: boolean }) {
+async function VistaConversacion({ id, dias }: { id: string; dias: number }) {
   const c = await conversacion(id);
   const mensajes = c?.mensajes ?? [];
   const ms = (v: unknown) => new Date(v instanceof Date ? v : String(v)).getTime();
 
   // Cada acción del cliente se enseña debajo de la respuesta que la provocó.
   const eventos = (c?.eventos ?? [])
-    .map((e) => ({ ts: ms(e.ts), desc: describirEvento(String(e.tipo), e.datos, interno), tipo: String(e.tipo) }))
+    .map((e) => ({ ts: ms(e.ts), desc: describirEvento(String(e.tipo), e.datos), tipo: String(e.tipo) }))
     .filter((e): e is { ts: number; desc: { icono: string; texto: string }; tipo: string } => !!e.desc);
   const eventosDe = (i: number) => {
     const desde = i === 0 ? -Infinity : ms(mensajes[i].ts);
@@ -435,7 +429,7 @@ async function VistaConversacion({ id, dias, interno }: { id: string; dias: numb
                   <div className="flex justify-end">
                     <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#0066cc] px-3 py-2 text-sm text-white">{String(m.pregunta)}</div>
                   </div>
-                  <div className={`max-w-[92%] rounded-2xl rounded-bl-md border bg-white px-4 py-3 ${interno && m.sin_respuesta ? "border-red-300" : "border-gray-200"}`}>
+                  <div className={`max-w-[92%] rounded-2xl rounded-bl-md border bg-white px-4 py-3 ${m.sin_respuesta ? "border-red-300" : "border-gray-200"}`}>
                     <TextoBot texto={String(m.respuesta ?? "")} />
                     {productos.length > 0 && (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-2">
@@ -449,9 +443,9 @@ async function VistaConversacion({ id, dias, interno }: { id: string; dias: numb
                     )}
                     <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400">
                       <span>{fecha(m.ts)}</span>
-                      {interno && <span>· respondió en {segundos(m.ms)}</span>}
-                      {m.escalado && <Etiqueta tono="ambar">Ofreció contacto{interno && m.motivo ? ` · ${m.motivo}` : ""}</Etiqueta>}
-                      {interno && m.sin_respuesta && <Etiqueta tono="rojo">Sin resolver</Etiqueta>}
+                      <span>· respondió en {segundos(m.ms)}</span>
+                      {m.escalado && <Etiqueta tono="ambar">Ofreció contacto{m.motivo ? ` · ${m.motivo}` : ""}</Etiqueta>}
+                      {m.sin_respuesta && <Etiqueta tono="rojo">Sin resolver</Etiqueta>}
                     </p>
                   </div>
                   {eventosDe(i).map((e, j) => (
