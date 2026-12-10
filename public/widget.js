@@ -87,7 +87,9 @@
     // Siempre se reenvía: el envío del "load" puede llegar antes de que el
     // chat esté escuchando y perderse; "esgas-ready" garantiza que ya escucha.
     if (d.type === "esgas-ready") {
+      chatListo = true;
       sendIdentityToken();
+      if (abrirPendiente) { abrirPendiente = false; abrirChat(); }
       return;
     }
 
@@ -349,7 +351,13 @@
   // «BIENVENIDO». Toma la letra de la tienda (Poppins) y su azul. Si la
   // portada cambia y no se encuentra el sitio, no se pone nada (el botón
   // flotante sigue funcionando igual).
+  // Si el cliente pincha el robot antes de que el chat termine de cargar, se
+  // abre en cuanto el chat avisa de que está listo ("esgas-ready").
+  var chatListo = false;
+  var abrirPendiente = false;
+
   function abrirChat() {
+    if (!chatListo) { abrirPendiente = true; return; }
     if (iframeEl && iframeEl.contentWindow) {
       iframeEl.contentWindow.postMessage({ type: "esgas-abrir-chat" }, ORIGIN);
     }
@@ -386,6 +394,7 @@
 
     var texto = document.createElement("span");
     texto.setAttribute("style", "font-size:17px;line-height:1.7;font-weight:500;");
+    boton.title = "Abrir el chat del técnico de ESGAS";
     texto.innerHTML =
       "¿Dudas técnicas sobre un producto o quieres gestionar tu pedido?<br>" +
       "<span style=\"color:" + azul + ";font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;\">Pincha aquí</span>" +
