@@ -13,8 +13,13 @@ export async function GET(req: NextRequest) {
     | "sin_respuesta"
     | "contactos";
   const dias = Math.min(365, Math.max(1, Number(q.get("dias")) || 30));
+  // Lo que sirve para mejorar el bot (sin resolver, tiempos, motivos) solo lo
+  // descarga Flownexion; ESGAS se lleva lo comercial.
+  const interno = req.headers.get("x-panel-usuario") === "flownexion";
+  if (!interno && tipo === "sin_respuesta") return new Response("No disponible", { status: 403 });
+  const ocultas = interno ? [] : ["escalado", "motivo", "sin_respuesta", "ms"];
   const filas = (await exportar(tipo, dias)) as Record<string, unknown>[];
-  const cols = filas.length ? Object.keys(filas[0]) : ["sin_datos"];
+  const cols = (filas.length ? Object.keys(filas[0]) : ["sin_datos"]).filter((c) => !ocultas.includes(c));
   const celda = (v: unknown) => {
     const t = v instanceof Date ? v.toISOString() : v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
     return `"${t.replace(/"/g, '""')}"`;

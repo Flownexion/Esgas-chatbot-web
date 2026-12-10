@@ -89,7 +89,8 @@ export async function datosPanel(dias: number): Promise<DatosPanel | null> {
     sql`select m.session_id, min(m.ts) inicio, count(*) turnos,
                (array_agg(m.pregunta order by m.ts))[1] primera, max(m.cliente) cliente,
                count(*) filter (where m.sin_respuesta) sin_respuesta,
-               exists(select 1 from chat_eventos e where e.session_id=m.session_id and e.tipo='anadir_carrito') carrito
+               exists(select 1 from chat_eventos e where e.session_id=m.session_id and e.tipo='anadir_carrito'
+                      and coalesce(e.datos->>'confirmado','true') <> 'false') carrito
         from chat_mensajes m where m.ts >= ${desde}
         group by m.session_id order by inicio desc limit 60`,
   ]);
