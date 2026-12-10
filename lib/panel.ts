@@ -19,9 +19,6 @@ export interface DatosPanel {
     contactos: number;
     votosSi: number;
     votosNo: number;
-    /** Coste estimado de OpenAI en dólares y % del prompt servido desde la caché. */
-    costeUsd: number;
-    pctCache: number;
   };
   porDia: { dia: string; conversaciones: number; mensajes: number; carrito: number }[];
   productosPreguntados: { ref: string; nombre: string; veces: number }[];
@@ -44,8 +41,7 @@ export async function datosPanel(dias: number): Promise<DatosPanel | null> {
   const [k1, k2, porDia, preguntados, anadidos, sinResp, votosNo, contactos, errores, convs] = await Promise.all([
     sql`select count(distinct session_id) conversaciones, count(*) mensajes, count(distinct cliente) clientes,
                count(*) filter (where escalado) escalados, count(*) filter (where sin_respuesta) sin_respuesta,
-               coalesce(avg(ms),0) ms_medio,
-               coalesce(sum(tokens_entrada),0) t_ent, coalesce(sum(tokens_cache),0) t_cache, coalesce(sum(tokens_salida),0) t_sal
+               coalesce(avg(ms),0) ms_medio
         from chat_mensajes where ts >= ${desde}`,
     sql`select
           count(distinct session_id) filter (where tipo='anadir_carrito' and coalesce(datos->>'confirmado','true') <> 'false') sesiones_carrito,
@@ -114,10 +110,6 @@ export async function datosPanel(dias: number): Promise<DatosPanel | null> {
       contactos: n(b.contactos),
       votosSi: n(b.si),
       votosNo: n(b.no),
-      // Tarifa de gpt-4o (dólares por millón de tokens): entrada 2,50, entrada
-      // en caché 1,25, salida 10. Si se cambia de modelo, ajustar aquí.
-      costeUsd: ((n(a.t_ent) - n(a.t_cache)) * 2.5 + n(a.t_cache) * 1.25 + n(a.t_sal) * 10) / 1_000_000,
-      pctCache: n(a.t_ent) ? Math.round((n(a.t_cache) / n(a.t_ent)) * 100) : 0,
     },
     porDia: porDia.map((r) => ({ dia: String(r.dia), conversaciones: n(r.conversaciones), mensajes: n(r.mensajes), carrito: n(r.carrito) })),
     productosPreguntados: preguntados.map((r) => ({ ref: String(r.ref), nombre: String(r.nombre ?? ""), veces: n(r.veces) })),

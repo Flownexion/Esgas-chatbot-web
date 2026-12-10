@@ -13,8 +13,10 @@ export async function GET(req: NextRequest) {
     | "sin_respuesta"
     | "contactos";
   const dias = Math.min(365, Math.max(1, Number(q.get("dias")) || 30));
+  // Los tiempos de respuesta (ms) solo los descarga Flownexion.
+  const ocultas = req.headers.get("x-panel-usuario") === "flownexion" ? [] : ["ms"];
   const filas = (await exportar(tipo, dias)) as Record<string, unknown>[];
-  const cols = (filas.length ? Object.keys(filas[0]) : ["sin_datos"]);
+  const cols = (filas.length ? Object.keys(filas[0]) : ["sin_datos"]).filter((c) => !ocultas.includes(c));
   const celda = (v: unknown) => {
     const t = v instanceof Date ? v.toISOString() : v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
     return `"${t.replace(/"/g, '""')}"`;

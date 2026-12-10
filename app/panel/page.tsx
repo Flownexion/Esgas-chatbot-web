@@ -1,11 +1,13 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { datosPanel, conversacion } from "@/lib/panel";
 import { TextoBot, textoPlano } from "@/components/panel/TextoBot";
 
 // Panel privado del chat (usuario y contraseña, ver middleware.ts).
-// Misma vista para ESGAS y Flownexion: todo es transparente — lo comercial
-// (consultas, carrito, contactos) y lo que sirve para mejorar el bot (consultas
-// sin resolver, valoraciones, tiempos, errores técnicos y coste).
+// Misma vista para ESGAS y Flownexion: lo comercial (consultas, carrito,
+// contactos, PDF) y lo que sirve para mejorar el bot (sin resolver, valoraciones,
+// errores). El coste de OpenAI no se muestra a nadie. Los tiempos de respuesta
+// solo los ve Flownexion.
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Panel del chat · ESGAS", robots: { index: false, follow: false } };
@@ -21,6 +23,7 @@ const fecha = (v: unknown) =>
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)} %` : "—");
 const euros = (v: unknown) =>
   Number.isFinite(Number(v)) ? `${Number(v).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : "";
+const veTiempos = () => headers().get("x-panel-usuario") === "flownexion";
 const segundos = (ms: unknown) => `${((Number(ms) || 0) / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })} s`;
 
 
@@ -122,12 +125,7 @@ export default async function Panel({ searchParams }: { searchParams: { dias?: s
                 <Tarjeta titulo="Sin resolver" valor={d.kpi.sinRespuesta} nota={`${pct(d.kpi.sinRespuesta, d.kpi.mensajes)} de las preguntas`} />
                 <Tarjeta titulo="Ofreció contacto" valor={d.kpi.escalados} nota={`${pct(d.kpi.escalados, d.kpi.mensajes)} de las respuestas`} />
                 <Tarjeta titulo="Valoraciones" valor={`👍 ${d.kpi.votosSi} · 👎 ${d.kpi.votosNo}`} />
-                <Tarjeta titulo="Tiempo medio de respuesta" valor={segundos(d.kpi.msMedio)} />
-                <Tarjeta
-                  titulo="Coste OpenAI (estimado)"
-                  valor={`${d.kpi.costeUsd.toFixed(2)} $`}
-                  nota={`${d.kpi.mensajes ? (d.kpi.costeUsd / d.kpi.mensajes).toFixed(3) : "0"} $ por pregunta · ${d.kpi.pctCache} % en caché`}
-                />
+                {veTiempos() && <Tarjeta titulo="Tiempo medio de respuesta" valor={segundos(d.kpi.msMedio)} />}
               </div>
             </>
 
@@ -443,7 +441,7 @@ async function VistaConversacion({ id, dias }: { id: string; dias: number }) {
                     )}
                     <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400">
                       <span>{fecha(m.ts)}</span>
-                      <span>· respondió en {segundos(m.ms)}</span>
+                      {veTiempos() && <span>· respondió en {segundos(m.ms)}</span>}
                       {m.escalado && <Etiqueta tono="ambar">Ofreció contacto{m.motivo ? ` · ${m.motivo}` : ""}</Etiqueta>}
                       {m.sin_respuesta && <Etiqueta tono="rojo">Sin resolver</Etiqueta>}
                     </p>
