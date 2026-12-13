@@ -317,7 +317,9 @@ export async function POST(req: NextRequest) {
     if (dato) {
       // El primer párrafo del modelo, si habla del mismo dato, se sustituye: dos cifras distintas en la misma respuesta no.
       const primero = r.output.split(/\n{2,}/)[0] ?? "";
-      r.output = /\b(pesa|peso|carga|velocidad|rpm|medidas?|mide|di[aá]metro|ancho|gramos|kN)\b/i.test(primero) ? conPrimeraFrase(r.output, dato, true) : `${dato}\n\n${r.output}`;
+      // Pero si ese párrafo dice algo de stock o de alternativas, se conserva (13-12-2026, NTN 6910 LLU/5K).
+      const hablaDeStock = /(stock|disponible|parecid|cercan|no (lo )?tenemos|variante|en la p[aá]gina|uds|unidades)/i.test(primero) || !!r.alternativa;
+      r.output = !hablaDeStock && /\b(pesa|peso|carga|velocidad|rpm|medidas?|mide|di[aá]metro|ancho|gramos|kN)\b/i.test(primero) ? conPrimeraFrase(r.output, dato, true) : `${dato}\n\n${r.output}`;
     }
     fichas = fichas.map(conResumen);
     return { r, fichas, comparar, diferencias };
