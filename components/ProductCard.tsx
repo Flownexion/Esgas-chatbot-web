@@ -5,6 +5,9 @@ import type { Product } from "@/lib/types";
 import { abrirVentanaCarrito, anadirConVentana, anadirEnTienda, enTienda, enviarEvento } from "@/lib/carritoTienda";
 import { useCarritoChat } from "./CarritoChat";
 
+/** 2955.5 → "2.955,50": precios en formato español (13-12-2026: salía "7.62 €"). */
+const euros = (n: number) => n.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true });
+
 interface ProductCardProps {
   product: Product;
   primaryColor?: string;
@@ -234,7 +237,7 @@ export default function ProductCard({
           ) : hasDiscount && product.originalPrice != null ? (
             <>
               <span className="text-[10px] text-gray-400 line-through">
-                {product.originalPrice.toFixed(2)} €
+                {euros(product.originalPrice)} €
               </span>
               <div className="flex items-center gap-1">
                 <span className="rounded-full bg-green-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
@@ -244,7 +247,7 @@ export default function ProductCard({
                   className="rounded-full px-2.5 py-1 text-sm font-bold text-white"
                   style={{ backgroundColor: primaryColor }}
                 >
-                  {product.price.toFixed(2)} €
+                  {euros(product.price)} €
                 </span>
               </div>
             </>
@@ -253,7 +256,7 @@ export default function ProductCard({
               className="rounded-full px-2.5 py-1 text-sm font-bold text-white"
               style={{ backgroundColor: primaryColor }}
             >
-              {product.price.toFixed(2)} €
+              {euros(product.price)} €
             </span>
           )}
           {/* Los grupos de cliente de la tienda muestran precios sin IVA. */}

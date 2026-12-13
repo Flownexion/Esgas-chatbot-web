@@ -132,3 +132,15 @@ export function decimalesEnEspanol(texto: string, fichas: TechInfo[]): string {
     .replace(/(?<![\d.,])(\d{1,4})\.(\d{1,4})(?![\d.,])(?=\s*(?:mm|kN|kg|g|°)(?![\wáéíóú]))/g, (_, e, d) => aComa(e, d))
     .replace(/((?:[dD]Ø|×\s*B)\s?)(\d{1,4})\.(\d{1,4})(?![\d.,])/g, (_, p, e, d) => p + aComa(e, d));
 }
+
+/**
+ * Precios y rpm al estilo español en el texto del bot: "7.62 EUR" → "7,62 €",
+ * "2955.51 EUR" → "2.955,51 €", "22000 rpm" → "22.000 rpm". Visto el
+ * 13-12-2026: "Precio: 7.62 EUR → 1.34 EUR" y "Velocidad de referencia: 22000 rpm".
+ */
+export function preciosYRpmEnEspanol(texto: string): string {
+  const miles = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return texto
+    .replace(/(?<![\d.,])(\d{1,7})[.,](\d{2})\s*(?:EUR\b|€)/g, (_, e, c) => `${miles(e)},${c} €`)
+    .replace(/(?<![\d.,])(\d{4,6})(?![\d.,])(?=\s*(?:rpm|r\.p\.m|min-1|min⁻¹))/gi, (n) => miles(n));
+}

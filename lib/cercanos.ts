@@ -100,3 +100,31 @@ export function consultaDeMedida(mensaje: string): ConsultaMedida | null {
   }
   return null;
 }
+
+/**
+ * "SPA 50": en las trapezoidales estrechas (SPZ, SPA, SPB, SPC y sus XP) el
+ * número es la longitud de referencia Ld en mm, así que 50 no es una correa
+ * que exista. Visto el 13-12-2026: el bot la convertía en una SPA 5000 (otra
+ * pieza, cinco metros) y daba su ficha. Aquí se contesta en código: se explica
+ * y se pregunta la longitud. Si el número sí es una correa clásica (A 50 = 50
+ * pulgadas), se menciona con sus datos para que el cliente compruebe.
+ */
+export function correaSinLongitudValida(
+  mensaje: string,
+  clasica?: (perfil: string, numero: number) => { ld?: number; li?: number } | null
+): string | null {
+  const m = String(mensaje ?? "").toUpperCase();
+  const h = /\b(SPZ|SPA|SPB|SPC|XPZ|XPA|XPB|XPC)[\s-]*(\d{1,3})(?![\d.,])/.exec(m);
+  if (!h || Number(h[2]) >= 300) return null;
+  const [, perfil, num] = h;
+  const miles = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const letra = perfil.replace(/^(SP|XP)/, "");
+  const alt = clasica?.(letra, Number(num));
+  return (
+    `**${perfil} ${num}** no es una medida de correa: en las ${perfil} el número es la longitud de referencia (Ld) en milímetros, por ejemplo ${perfil} 1250 = 1.250 mm. ` +
+    `¿Qué longitud pone en tu correa, o cuánto mide la vieja? Con ese dato te digo si la tenemos y con cuántas unidades.` +
+    (alt && (alt.ld || alt.li)
+      ? `\n\nSi lo que tienes es una correa clásica de perfil ${letra} (sin la \"${perfil.slice(0, 2)}\"), la **${letra} ${num}** es otra pieza: mide ${[alt.li ? `${miles(alt.li)} mm de longitud interior (Li)` : "", alt.ld ? `${miles(alt.ld)} mm de referencia (Ld)` : ""].filter(Boolean).join(" y ")}.`
+      : "")
+  );
+}

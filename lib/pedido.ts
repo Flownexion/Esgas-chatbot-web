@@ -32,6 +32,11 @@ const tienePieza = (s: string) => /\d{3,}/.test(s) || new RegExp(String.raw`\d{1
  * las demás, y si una línea no dice qué es ("y de 6201 2rs"), hereda la
  * cantidad y la familia de la primera ("quiero 20 rodamientos de 6201 2rs").
  */
+/** "dime si tienes el rodamiento " → "dime si tienes ": la familia de la primera línea fuera. */
+function sinFamilia(verbo: string): string {
+  return verbo.replace(new RegExp(String.raw`(?:\b(?:el|la|los|las|un|una|unos|unas)\s+)?` + FAMILIA + String.raw`(?:\s+(?:de|del|para))?\s*$`, "i"), " ");
+}
+
 export function partirPedido(mensaje: string): string[] | null {
   const m = String(mensaje ?? "").trim();
   if (m.length > 400 || COMPARA.test(m)) return null;
@@ -54,7 +59,11 @@ export function partirPedido(mensaje: string): string[] | null {
   const lineas = trozos.map((t, i) => {
     if (i === 0) return t;
     const sinArticulo = t.replace(/^(?:del?|el|la|los|las)\s+/i, "");
-    if (new RegExp(String.raw`^\d{1,5}\s+` + FAMILIA + String.raw`\b`, "i").test(t)) return `${verbo}${t}`.trim();
+    // La línea dice su propia familia ("20 correas spa 50"): no hereda la de la
+    // primera. Visto el 13-12-2026: "dime si tienes el rodamiento 6201 zz c3 y
+    // 20 correas spa 50" daba "…el rodamiento 20 correas spa 50" y el bot
+    // mezclaba rodamientos con la correa.
+    if (new RegExp(String.raw`^\d{1,5}\s+` + FAMILIA + String.raw`\b`, "i").test(t)) return `${sinFamilia(verbo)}${t}`.replace(/\s+/g, " ").trim();
     return `${cabeza}${sinArticulo}`.replace(/\s+/g, " ").trim();
   });
   // Dos veces la misma línea no son dos piezas.

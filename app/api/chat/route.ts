@@ -7,10 +7,11 @@ import { isPromptExtractionAttempt, IDENTITY_DEFLECTION } from "@/lib/guardrails
 import { fichaDesdeKb, fichasParaPdf, pideComparar, sinFichasNiDiferencias, type FichaTecnica } from "@/lib/ficha";
 import { piezaDeNombre, piezasAComparar, fichasDeComparativa } from "@/lib/comparar";
 import { cantidadPedida, componerRespuesta, conResumen, lineaProductoUnico, diferenciaFrente, diferenciasDe, fichaDeReferencia, sonParecidas, textoComparativa, type DiferenciaPieza } from "@/lib/alternativa";
-import { extractQueryCandidates, sinCantidades, pareceReferencia } from "@/lib/kb";
+import { extractQueryCandidates, sinCantidades, pareceReferencia, findBelt } from "@/lib/kb";
+import { correaSinLongitudValida } from "@/lib/cercanos";
 import { MODEL } from "@/lib/llm";
 import { partirPedido } from "@/lib/pedido";
-import { fraseDato, decimalesEnEspanol } from "@/lib/dato";
+import { fraseDato, decimalesEnEspanol, preciosYRpmEnEspanol } from "@/lib/dato";
 import { respuestaDeCortesia } from "@/lib/guardrails";
 import { registrarMensaje, registrarError } from "@/lib/registro";
 import type { ChatRequest, Message, CartItem, PSCustomer } from "@/lib/types";
@@ -164,8 +165,16 @@ export async function POST(req: NextRequest) {
     // TODAS (ver lib/pedido.ts). Mientras, solo se cuentan los "buscando…":
     // el texto parcial de dos respuestas a la vez se mezclaría.
     const lineasPedido = partirPedido(message);
-    const ejecutar = (msg: string, ev?: (e: EventoAgente) => void) =>
-      runAgent(msg, history, cart, cliente.groupId, cliente.customerId, ev);
+    const ejecutar = (msg: string, ev?: (e: EventoAgente) => void): Promise<AgentResult> => {
+      // "SPA 50": longitud que no existe. Se contesta en código, sin inventar
+      // otra correa y sin gastar una llamada al modelo (ver lib/cercanos.ts).
+      const correaMal = correaSinLongitudValida(msg, (perfil, n) => {
+        const b = findBelt(`${perfil}${n}`).find((x) => x.nombre.toUpperCase() === `${perfil}${n}`);
+        return b ? { ld: b.longitud_primitiva_Ld_mm, li: b.longitud_interior_Li_mm } : null;
+      });
+      if (correaMal) return Promise.resolve({ output: correaMal, products: [] });
+      return runAgent(msg, history, cart, cliente.groupId, cliente.customerId, ev);
+    };
     const trabajo: Promise<Array<{ msg: string; r: AgentResult }>> = lineasPedido
       ? Promise.all(
           lineasPedido.map((l) =>
@@ -251,7 +260,7 @@ export async function POST(req: NextRequest) {
     // escriben con coma. "N.NNN" es ambiguo (1.520 g son mil quinientos veinte):
     // con tres cifras solo se cambia si ese valor decimal está en la ficha.
     // Visto el 13-12-2026 con el NTN 4T-67388.
-    r.output = decimalesEnEspanol(r.output, r.tecnicas ?? []);
+    r.output = preciosYRpmEnEspanol(decimalesEnEspanol(r.output, r.tecnicas ?? []));
 
     // Ficha técnica descargable en PDF: la que trae la respuesta y, si el bot
     // no respetó el formato, la ficha verificada del KB de cada referencia que

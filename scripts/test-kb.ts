@@ -1214,6 +1214,16 @@ section("AUDITORÍA 26-10-2026 — fallos vistos en conversaciones reales");
     ok(vl.refLegible("63222RSC3") === "6322 2RS C3", "referencia legible: 63222RSC3 → 6322 2RS C3");
     ok(vl.refLegible("NATV17LL/3AS") === "NATV17LL/3AS", "referencia con barra: se deja tal cual");
   }
+  ok(dt.preciosYRpmEnEspanol("~~7.62 EUR~~ → **1.34 EUR** sin IVA") === "~~7,62 €~~ → **1,34 €** sin IVA", "precios: 7.62 EUR → 7,62 €");
+  ok(dt.preciosYRpmEnEspanol("cuesta 2955.51 EUR") === "cuesta 2.955,51 €", "precios: miles con punto y decimales con coma");
+  ok(dt.preciosYRpmEnEspanol("Velocidad de referencia: 22000 rpm; límite 8.700 rpm") === "Velocidad de referencia: 22.000 rpm; límite 8.700 rpm", "rpm con punto de miles");
+  {
+    const pe = require("../lib/pedido") as typeof import("../lib/pedido");
+    const ce = require("../lib/cercanos") as typeof import("../lib/cercanos");
+    const ls = pe.partirPedido("Hola , dime si tienes el rodamiento 6201 zz c3 y 20 correas spa 50") ?? [];
+    ok(ls.length === 2 && !/rodamiento/i.test(ls[1]) && /20 correas spa 50/i.test(ls[1]), "pedido mixto: la línea de la correa no hereda «el rodamiento»");
+    ok(/no es una medida de correa/.test(ce.correaSinLongitudValida("20 correas spa 50") ?? "") && ce.correaSinLongitudValida("correa SPA 1250") === null, "SPA 50: longitud imposible, se pregunta; SPA 1250 sigue su curso");
+  }
   const ag5 = require("../lib/agent") as typeof import("../lib/agent");
   ok(ag5.conPrimeraFrase("El X está sin stock.", "Frase fija.", true) === "Frase fija.", "frase fija: sustituye el párrafo único que la repite");
   ok(ag5.conPrimeraFrase("¿Va en un motor?", "Frase fija.") === "Frase fija.\n\n¿Va en un motor?", "sin el permiso, un párrafo único se conserva");
