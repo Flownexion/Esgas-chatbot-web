@@ -243,6 +243,9 @@ export async function POST(req: NextRequest) {
     // Plantilla sin rellenar ("**Peso:** [valor] (si se ha podido confirmar)"):
     // nunca un hueco a la vista del cliente; esa línea se quita.
     r.output = r.output.split("\n").filter((l) => !/\[(valor|dato|referencia|precio|stock)\]/i.test(l)).join("\n");
+    // Miles al estilo inglés delante de rpm ("8,700 rpm"): en español se lee
+    // 8,7. Se escriben con punto. Solo con rpm: "22,987 mm" es un decimal real.
+    r.output = r.output.replace(/\b(\d{1,3}),(\d{3})(?=\s*(?:rpm|r\.p\.m|min-1|min⁻¹|vueltas))/gi, "$1.$2");
 
     // Ficha técnica descargable en PDF: la que trae la respuesta y, si el bot
     // no respetó el formato, la ficha verificada del KB de cada referencia que
@@ -293,7 +296,7 @@ export async function POST(req: NextRequest) {
       resumen = textoComparativa(fichas, diferencias, true, r.products);
     }
     if (resumen) r.output = componerRespuesta(sinFichasNiDiferencias(r.output), resumen, r.notaFinal);
-    else if (r.products.length === 1 && /\*\*Ref:/.test(r.output) && !r.alternativa) {
+    else if (r.products.length === 1 && /\*\*Ref:/.test(r.output) && !r.alternativa && !r.sinCoincidenciaExacta) {
       // Un solo producto: la respuesta (stock, precio, si cubre la cantidad)
       // arriba del todo; la ficha completa debajo. Se quita la frase de
       // entrada del modelo si es solo una presentación sin datos.

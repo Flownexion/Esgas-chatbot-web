@@ -35,6 +35,10 @@ const tienePieza = (s: string) => /\d{3,}/.test(s) || new RegExp(String.raw`\d{1
 export function partirPedido(mensaje: string): string[] | null {
   const m = String(mensaje ?? "").trim();
   if (m.length > 400 || COMPARA.test(m)) return null;
+  // Medidas ("65 de eje, 140 de exterior y 56 de ancho", "100x180x34"): son UNA
+  // pieza descrita por sus medidas, nunca varias. Visto el 13-12-2026: el "140"
+  // parecía una referencia y el pedido se partía en "65 de eje" y "140 de exterior".
+  if (/\b(eje|exterior|interior|ancho|anchura|espesor|di[aá]metro|agujero)\b/i.test(m) || /\d\s*[x×*]\s*\d+(?:[.,]\d+)?\s*[x×*]\s*\d/i.test(m)) return null;
   const trozos = m
     .split(SEPARADOR)
     .map((s) => s.trim().replace(/[.?!¿¡]+$/g, "").trim())

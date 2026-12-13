@@ -34,6 +34,12 @@ const PALABRA_NO_SUFIJO = new Set([
   "RPM", "MM", "CM", "KG", "UDS", "UD",
 ]);
 
+/** Palabras cortas que van delante de un número sin ser parte de la referencia. */
+const PREFIJO_NO_REF = new Set([
+  "EJE", "X", "Z", "N", "Nº", "NUM", "NO", "TL", "SKF", "FAG", "INA", "NSK", "NTN", "SNR", "KOYO", "UNOS", "UNAS", "LOS", "LAS",
+  "DAME", "SON", "TODO", "TODA", "OTRO", "OTRA", "ESE", "ESA", "ESTE", "ESTA", "PIDO", "QUIE", "VER", "MIDE", "TIPO", "SERIE", "A", "E", "U", "OK",
+]);
+
 export function extractQueryCandidates(rawQuery: string): string[] {
   const cleaned = String(rawQuery ?? "").replace(QUERY_NOISE, " ");
   // Recortar signos de puntuación pegados en los bordes de cada token
@@ -55,12 +61,38 @@ export function extractQueryCandidates(rawQuery: string): string[] {
     const tok = norm(rawTokens[i]);
     if (!tok || !/\d/.test(tok)) continue;
     candidates.add(tok);
+    // Prefijo de letras en un token aparte delante del número ("SNR P 206",
+    // "UCP 206", "NU 205", "NJ 2212"): en una pregunta larga solo quedaba el
+    // "206" suelto y el bot decía que el SNR P 206 no estaba en la tienda
+    // (visto el 13-12-2026). Solo siglas cortas, nunca palabras ni medidas.
+    const previo = i > 0 ? norm(rawTokens[i - 1]) : "";
+    const prefijo =
+      /^\d+$/.test(tok) &&
+      /^[A-Z]{1,4}$/.test(previo) &&
+      !PALABRA_NO_SUFIJO.has(previo) &&
+      !PREFIJO_NO_REF.has(previo) &&
+      !/[^\x00-\x7F]/.test(crudos[i - 1].orig)
+        ? previo
+        : "";
+    if (prefijo) candidates.add(prefijo + tok);
     // Fusión encadenada de sufijos cortos pegados a la referencia base:
     // "6205 ZZ C3" → "6205ZZ" y también "6205ZZC3" (los sufijos de
     // rodamiento van a menudo en tokens separados y hay más de uno).
     let acc = tok;
     for (let j = i + 1; j < rawTokens.length; j++) {
+      // "¿tenéis el P 206? dame…": el signo cierra la referencia.
+      if (/[?!,;:)]$/.test(crudos[j - 1].orig)) break;
       const next = norm(rawTokens[j]);
+      // Sufijo con código de fabricante detrás de una barra ("6907 ZZ/5K",
+      // "6205 LLU/2AS"): se une entero y también sin el código. Visto el
+      // 13-12-2026: "NTN 6907 ZZ/5K" (en la página) se buscaba como 6907 a secas.
+      if (next && /^[A-Z0-9]{1,4}\/[A-Z0-9]{1,4}$/.test(next) && /[A-Z]/.test(next)) {
+        candidates.add(acc + next.split("/")[0]);
+        acc += next;
+        candidates.add(acc);
+        if (prefijo) candidates.add(prefijo + acc);
+        break;
+      }
       if (!next || next.length > 4) break;
       // Palabras del castellano, no sufijos (visto el 26-10-2026: "6205 2RS a
       // 12000 rpm" → "62052RSA" y "30205, qué carga" → "30205QU", piezas que
@@ -70,6 +102,7 @@ export function extractQueryCandidates(rawQuery: string): string[] {
       if (/^[AEOU]$/.test(next) && !/^\d+$/.test(acc)) break;
       acc += next;
       candidates.add(acc);
+      if (prefijo) candidates.add(prefijo + acc);
     }
   }
 
@@ -1711,11 +1744,13 @@ export function medidasDelMensaje(mensaje: string): CriterioMedidas | null {
   const num = String.raw`(\d+(?:[.,]\d+)?)`;
   const mm = String.raw`\s*(?:mm|mms|milimetros)?`;
   const aNum = (s: string) => Number(s.replace(",", "."));
+  // "Sin tapas" / "sin junta" primero: contienen "tapa" y "junta" y se leían
+  // como "con tapas" (visto el 13-12-2026: "abierto, sin tapas" daba 2RS).
   const proteccionDe = (): Proteccion | undefined =>
-    /(goma|caucho|2rs|estanc|sellad|junta)/.test(m) ? "junta"
+    /(\babiert|sin (?:tapas?|proteccion|juntas?|sellar|obturar|deflector(?:es)?|goma))/.test(m) ? "abierto"
+    : /(goma|caucho|2rs|estanc|sellad|junta)/.test(m) ? "junta"
     : /(metalic|chapa|\bzz\b|deflector)/.test(m) ? "deflector"
     : /(tapa|tapad|cerrad|blindad|protegid|proteccion)/.test(m) ? "ambas"
-    : /(abierto|sin tapa|sin proteccion)/.test(m) ? "abierto"
     : undefined;
   const juegoDe = () => /\bc([2-5])\b/.exec(m)?.[0].toUpperCase();
 

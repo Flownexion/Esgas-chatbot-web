@@ -57,7 +57,12 @@ export function consultaDeMedida(mensaje: string): ConsultaMedida | null {
     };
   }
 
-  const reten = /(?:RET[EÉ]N|RETENES)?\D{0,12}\b(\d{1,3})\s*[X×*]\s*(\d{1,3})\s*[X×*]\s*(\d{1,2})\b/.exec(m);
+  // "retén de 24 de eje, 52 de alojamiento y 8 de ancho": las mismas tres
+  // medidas dichas con palabras (visto el 13-12-2026: salía sin tarjeta).
+  const enPalabras = /RET[EÉ]N/.test(m)
+    ? /(\d{1,3})\s*(?:MM\s*)?(?:DE\s+)?(?:EJE|INTERIOR)\b\D{0,40}?(\d{1,3})\s*(?:MM\s*)?(?:DE\s+)?(?:ALOJAMIENTO|EXTERIOR|EXTERNO)\b\D{0,40}?(\d{1,2})\s*(?:MM\s*)?(?:DE\s+)?(?:ANCHO|ANCHURA|ESPESOR|ALTO|ALTURA|GROSOR)\b/.exec(m)
+    : null;
+  const reten = enPalabras ?? /(?:RET[EÉ]N|RETENES)?\D{0,12}\b(\d{1,3})\s*[X×*]\s*(\d{1,3})\s*[X×*]\s*(\d{1,2})\b/.exec(m);
   if (reten && /RET[EÉ]N/.test(m)) {
     const [d, D, b] = [Number(reten[1]), Number(reten[2]), Number(reten[3])];
     return {

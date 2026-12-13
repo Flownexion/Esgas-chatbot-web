@@ -314,7 +314,7 @@ Regla rápida ≥04: bore (d) = dígitos × 5 mm (ej: 08 → 40mm, 10 → 50mm, 
 **Serie 63xx** (media): 6300(10×35×11) 6301(12×37×12) 6302(15×42×13) 6303(17×47×14) 6304(20×52×15) 6305(25×62×17) 6306(30×72×19) 6307(35×80×21) 6308(40×90×23) 6309(45×100×25) 6310(50×110×27) 6312(60×130×31) 6314(70×150×35) 6316(80×170×39)
 **Serie 72xx** (angular contacto, carga axial+radial): 7205(25×52×15) 7206(30×62×16) 7207(35×72×17) 7208(40×80×18) 7210(50×90×20) 7212(60×110×22)
 **Cónicos 320xx**: 32005(25×47×15) 32006(30×55×17) 32007(35×62×18) 32008(40×68×19) 32009(45×75×20) 32010(50×80×20) 32012(60×95×23) 32014(70×110×25) 32016(80×125×29)
-**UC** (rodamientos de inserción, eje con collar/prisionero): UC204(20×47×31) UC205(25×52×34) UC206(30×62×38) UC207(35×72×42) UC208(40×80×49) UC209(45×85×49) UC210(50×90×51)
+**UC** (rodamientos de inserción, eje con collar/prisionero): UC204(20×47×31) UC205(25×52×34) UC206(30×62×38,1) UC207(35×72×42,9) UC208(40×80×49,2) UC209(45×85×49,2) UC210(50×90×51,6)
 → Los rodamientos de inserción de otras marcas (INA GE..KRR-B / GRAE, SKF YAR/YET, NSK UEL, tipo "Y-bearing" o con collar excéntrico) equivalen a la serie **UC** de NTN con el MISMO diámetro interior. Ej: **GE20-KRR-B** (dØ20 × DØ47) → **UC204**. Ante uno de estos, busca la UC del mismo bore con search_products y ofrécela como alternativa más próxima.
 
 ## Comparativa de anchura (B) para un mismo diámetro interior (d)
@@ -529,6 +529,7 @@ Cuando el cliente YA ha decidido comprar un rodamiento para cambiarlo (pide unid
 - Rodamiento abierto (sin sellado de goma): "Recuerda engrasarlo al montarlo (llenar entre el 30 y el 50 % del hueco libre)." Los sellados (LLU/2RS/EE) vienen engrasados de por vida: NO les recomiendes grasa.
 (La línea del retén la añade el sistema sola cuando corresponde: no la escribas tú.)
 - Unidad con soporte (UC/UCP/UCF...): menciona que el rodamiento de inserción (UC) se vende también suelto si el cuerpo está bien.
+- Cuerpo solo frente a unidad completa: **P 206 / F 206 / FL 206** (SNR) es SOLO el cuerpo del soporte, sin rodamiento; **UCP 206 / UCF 206 / UCFL 206** es el cuerpo CON su rodamiento UC 206 montado. NO son equivalentes: si ofreces uno por el otro, dilo así ("es el mismo cuerpo con el rodamiento UC 206 ya montado" o "es solo el cuerpo, el rodamiento va aparte").
 - Correa: si es una transmisión de varias correas, que se cambian todas a la vez (juego), nunca una sola.
 Reglas: solo UNA vez por conversación, nunca en una consulta puramente técnica o de diagnóstico, nunca antes del dato que pidió, sin inventar referencias ni decir que algo está disponible sin haberlo buscado con search_products.
 
@@ -1512,6 +1513,17 @@ const ESTADO_HERRAMIENTA: Record<string, string> = {
   search_official_source: "Consultando la documentación oficial del fabricante…",
 };
 
+/**
+ * Pone `frase` como primer párrafo: sustituye la entrada del modelo si es solo
+ * una presentación (corta, sin ficha ni lista de opciones); si no, va delante.
+ */
+export function conPrimeraFrase(texto: string, frase: string): string {
+  const parrafos = texto.split(/\n{2,}/);
+  const entrada = parrafos[0] ?? "";
+  if (parrafos.length > 1 && entrada.length < 420 && !/\*\*(Ref|Opciones|Medidas)\b|^[-*] |\n[-*] |^---/.test(entrada)) parrafos.shift();
+  return [frase, ...parrafos].join("\n\n");
+}
+
 export type AgentResult = {
   output: string;
   products: Product[];
@@ -1527,6 +1539,12 @@ export type AgentResult = {
   alternativa?: AlternativaOfrecida;
   /** Nota de "qué confirmar" que tiene que quedar al final del texto. */
   notaFinal?: string;
+  /**
+   * Búsqueda por medidas sin coincidencia exacta (otra medida, otra protección
+   * u otro tipo de rodamiento): la primera frase del modelo lo dice y la ruta
+   * no puede cambiarla por "Sí, lo tenemos".
+   */
+  sinCoincidenciaExacta?: boolean;
 };
 
 export interface AlternativaOfrecida {
@@ -1866,7 +1884,12 @@ export async function runAgent(
   const medidasEnMensaje = medidasDelMensaje(message);
   const esMedidaNoReferencia = (c: string) =>
     !!medidasEnMensaje &&
-    (/(EJE|EXTERIOR|INTERIOR|ANCHO|DIAMETRO|DIÁMETRO|MM)/.test(c) || /^\d+(?:[.,]\d+)?[X×*]\d+(?:[.,]\d+)?[X×*]?/.test(c));
+    (/(EJE|EXTERIOR|INTERIOR|ANCHO|DIAMETRO|DIÁMETRO|MM)/.test(c) ||
+      /[X×*]/.test(c) ||
+      // "100X", "180X34": sus números son justo las medidas dadas, no una referencia.
+      (c.match(/\d+(?:[.,]\d+)?/g) ?? []).every((n) =>
+        [medidasEnMensaje.di, medidasEnMensaje.de, medidasEnMensaje.an].some((v) => v !== undefined && Math.abs(Number(n.replace(",", ".")) - v) < 0.001)
+      ));
   const refDetectada = piezasComparadas.length >= 2 && piezasDelMensaje(message).length >= 2
     ? piezasComparadas[0].ref
     // Sin las medidas ("c3 con 23 mms" se leía como la referencia C323MMS).
@@ -1892,6 +1915,23 @@ export async function runAgent(
           await searchProducts(refDetectada, groupId, customerId)
         )
       );
+      // La pieza EXACTA por su nombre en el índice completo de la tienda: la
+      // búsqueda del Webservice no siempre la trae. Visto el 13-12-2026: "SNR P
+      // 206" (está en la página) salía como el soporte UCP 206, otra pieza.
+      const objetivo = normalizarRef(refDetectada);
+      if (!encontrados.some((p) => normalizarRef(p.name) === objetivo || normalizarRef(p.reference ?? "") === objetivo)) {
+        try {
+          const exactosIndice = (await indiceCatalogo())
+            .filter((a) => normalizarRef(a.name.replace(/\([^)]*\)/g, " ").replace(/^RODAMIENTOS?\s+/i, "")) === objetivo)
+            .slice(0, 3);
+          if (exactosIndice.length) {
+            const hidratados = await hidratarProductos(exactosIndice.map((a) => ({ id: a.id, name: a.name })), groupId, customerId, 3);
+            encontrados = [...hidratados, ...encontrados.filter((p) => !hidratados.some((h) => h.id === p.id))];
+          }
+        } catch {
+          /* refuerzo: sin índice, queda lo que trajo la búsqueda */
+        }
+      }
       // La variante EXACTA no está (p.ej. "6205 ZZ C2", que puede ser una
       // errata del cliente): se buscan las de su misma base para poder decir
       // "esa no la tenemos; tenemos la C3", en vez de dar datos de una pieza
@@ -2121,6 +2161,12 @@ export async function runAgent(
   // Nota final garantizada en código cuando hemos SUPUESTO algo (el modelo a
   // veces presenta la pieza y se olvida de decir qué falta confirmar).
   let notaConfirmar: string | null = null;
+  let sinCoincidenciaExacta = false;
+  // Primera frase de una búsqueda por medidas sin coincidencia exacta, escrita
+  // en código con los datos de la ficha: qué no hay y qué cambia en lo que se
+  // ofrece. No se deja al modelo: visto el 13-12-2026, con 280×350×53 ofrecía
+  // el 6856 (ancho 33, abierto) sin decir que cambiaban el ancho y la tapa.
+  let fraseMedidas: string | null = null;
   if (!refDetectada) {
     const anterioresCliente = history.filter((m) => m.role === "user").map((m) => String(m.content ?? ""));
     const consultaCat = consultaDeFamilia(message, anterioresCliente);
@@ -2433,9 +2479,30 @@ export async function runAgent(
           const stock = await stockDeVarios(candidatos.map((c) => c.articulo.id));
           const hayExacta = candidatos.some((c) => c.distancia === 0 && (stock[c.articulo.id] ?? 0) > 0);
           const conStock = candidatos.filter((c) => (stock[c.articulo.id] ?? 0) > 0);
+          // La medida exacta SÍ está en la página, aunque sin stock: se dice así
+          // y se enseña su tarjeta. Visto el 13-12-2026: "correa SPA 3870" (en la
+          // página, sin stock) respondía "no está disponible en la página".
+          const exactaSinStock = hayExacta ? undefined : candidatos.find((c) => c.distancia === 0);
+          if (hayExacta && /^el (retén|taper)/.test(cerca.pedido)) {
+            // Retén o taper exacto con stock: su tarjeta, resuelta en código.
+            const exactas = candidatos.filter((c) => c.distancia === 0 && (stock[c.articulo.id] ?? 0) > 0).slice(0, 2);
+            tarjetasFijas = await hidratarProductos(exactas.map((c) => ({ id: c.articulo.id, name: c.articulo.name })), groupId, customerId, 2);
+            for (const p of tarjetasFijas) if (!collected.some((c) => c.id === p.id)) collected.push(p);
+            messages.push({
+              role: "system",
+              content:
+                `🔒 MEDIDA EXACTA EN LA PÁGINA — ${cerca.pedido}: ${tarjetasFijas.map((p) => `${p.name} — ${p.stock} uds · ${p.price.toFixed(2)} EUR`).join("; ")}. ` +
+                `Preséntalo con su precio y su stock. PROHIBIDO ofrecer otras medidas. ${MODO_BREVE}`,
+            });
+          }
           if (!hayExacta && conStock.length) {
             const elegidos = [conStock[0], conStock.find((c) => Math.sign(c.lado) !== Math.sign(conStock[0].lado))].filter(Boolean) as typeof conStock;
-            tarjetasFijas = await hidratarProductos(elegidos.map((c) => ({ id: c.articulo.id, name: c.articulo.name })), groupId, customerId, 2);
+            tarjetasFijas = await hidratarProductos(
+              [...(exactaSinStock ? [exactaSinStock] : []), ...elegidos].map((c) => ({ id: c.articulo.id, name: c.articulo.name })),
+              groupId,
+              customerId,
+              3
+            );
             for (const p of tarjetasFijas) if (!collected.some((c) => c.id === p.id)) collected.push(p);
             escalation.needsHuman = true;
             escalation.reason ??= "alternativa_ofrecida";
@@ -2444,8 +2511,11 @@ export async function runAgent(
             // Texto escrito aquí, sin pasar por el modelo: visto el 03-11-2026,
             // repetía antes los datos de otras correas (C136, C236) que le
             // llegaban del KB.
-            const lista = tarjetasFijas.map((p) => `**${p.name}** (${p.stock} uds)`).join(" y ");
-            textoFijo = `${cerca.pedido.charAt(0).toUpperCase()}${cerca.pedido.slice(1)} no está disponible en la página ahora mismo. Lo más cercano que tenemos es ${lista}.`;
+            const lista = tarjetasFijas.filter((p) => (p.stock ?? 0) > 0).map((p) => `**${p.name}** (${p.stock} uds)`).join(" y ");
+            const Pedido = `${cerca.pedido.charAt(0).toUpperCase()}${cerca.pedido.slice(1)}`;
+            textoFijo = exactaSinStock
+              ? `${Pedido} la tenemos en la página (**${exactaSinStock.articulo.name}**), pero ahora mismo sin stock. Lo más cercano con stock es ${lista}.`
+              : `${Pedido} no está en la página ahora mismo. Lo más cercano que tenemos es ${lista}.`;
           }
         }
       } catch {
@@ -2461,21 +2531,16 @@ export async function runAgent(
   if (medidas) {
     onEvento?.({ tipo: "estado", texto: "Buscando por medidas en el catálogo…" });
     let opciones = findByDimensions(medidas, 8);
+    // Lo exacto de la base técnica, antes de relajar nada (para decir que existe aunque no se venda).
+    const exactasKb = opciones;
     // Con esas medidas exactas o esa protección no hay ninguna referencia: lo
     // más parecido, de más a menos parecido (mismas medidas con otra
     // protección → mismo eje y exterior → mismo eje), diciendo qué cambia.
-    const medidasRelajadas = !opciones.length && !!(medidas.de || medidas.an || medidas.proteccion);
-    if (medidasRelajadas) {
-      const intentos = [
-        { di: medidas.di, de: medidas.de, an: medidas.an },
-        ...(medidas.de ? [{ di: medidas.di, de: medidas.de }] : []),
-        { di: medidas.di },
-      ];
-      for (const cr of intentos) {
-        opciones = findByDimensions(cr, 8);
-        if (opciones.length) break;
-      }
-    }
+    // Se relaja (de más a menos parecido) solo si lo exacto no se puede comprar:
+    // ver más abajo, con el stock de la página ya a la vista.
+    let medidasRelajadas = false;
+    // La medida exacta existe en la base técnica pero ninguna se vende en la página.
+    let exactasNoEnPagina: TechInfo[] = [];
 
     // Una búsqueda en la tienda por cada referencia COMPLETA (625 ZZ, 625 EE…)
     // y solo su familia (misma base: 625 con cualquier sufijo, nunca otra medida). Visto el 25-10-2026: buscando la base
@@ -2487,8 +2552,16 @@ export async function runAgent(
     const indicePagina = await indiceCatalogo();
     const articulosDe = async (lista: TechInfo[]) => {
       // 60/22 (eje de 22) sin la barra es el 6022 (eje de 110): otra pieza.
-      const bases = new Set(lista.filter((o) => !/^\D*\d+\/\d/.test(o.referencia)).map((o) => partirReferencia(o.referencia).base));
-      const arts = indicePagina.filter((a) => /^(SNR|NTN|RODAMIENTO)\b/i.test(a.name) && bases.has(partirReferencia(a.name.replace(/\([^)]*\)/g, " ")).base));
+      // Las de barra (62/22, 60/28: eje de 22 y 28) se emparejan por su designación entera.
+      const barra = (s: string) => /^(?:SNR|NTN|RODAMIENTO(?:\s+TL)?|TL)?\s*(\d{2,3}\/\d{2,3})(?![\d])/i.exec(s.trim())?.[1] ?? null;
+      const clave = (s: string) => barra(s) ?? partirReferencia(s.replace(/\([^)]*\)/g, " ")).base;
+      const bases = new Set(lista.map((o) => clave(o.referencia)));
+      // Y al revés: el artículo "NTN 62/22 2ZZ" (eje de 22) no es el 6222 (eje de 110). Visto el 13-12-2026.
+      const arts = indicePagina.filter(
+        (a) =>
+          /^(SNR|NTN|RODAMIENTO)\b/i.test(a.name) &&
+          bases.has(clave(a.name))
+      );
       const stock = await stockDeVarios(arts.map((a) => a.id));
       return arts
         .map((a) => ({ ...a, stock: stock[a.id] ?? 0 }))
@@ -2502,7 +2575,41 @@ export async function runAgent(
       (!medidas.juego || new RegExp(`\\b${medidas.juego}\\b`, "i").test(p.name));
     const conStock = (p: { stock?: number | null }) => (p.stock ?? 0) > 0;
 
-    const articulos = opciones.length ? await articulosDe(opciones) : [];
+    let articulos = opciones.length ? await articulosDe(opciones) : [];
+    // Lo exacto no se puede comprar (no existe, o existe pero no está a la venta
+    // con stock): lo más parecido QUE SÍ SE PUEDA COMPRAR, de más a menos
+    // parecido — mismas medidas con otra protección → mismo eje y exterior →
+    // mismo eje —, diciendo qué cambia. Nunca se salta a otro eje si del mismo
+    // hay algo a la venta. Visto el 13-12-2026: "45x85x23" (2209, sin stock)
+    // acababa en el 6208 y el 6210 teniendo el 6209 (45×85) en la página.
+    if (!articulos.some(conStock) && (medidas.de || medidas.an || medidas.proteccion)) {
+      const intentos = [
+        ...(medidas.proteccion && (medidas.de || medidas.an) ? [{ di: medidas.di, de: medidas.de, an: medidas.an }] : []),
+        ...(medidas.de && medidas.an ? [{ di: medidas.di, de: medidas.de }] : []),
+        { di: medidas.di },
+      ];
+      let primera: { alt: TechInfo[]; arts: typeof articulos } | null = null;
+      for (const cr of intentos) {
+        const alt = findByDimensions(cr, 8).filter((o) => !opciones.some((x) => x.marca === o.marca && x.referencia === o.referencia));
+        if (!alt.length) continue;
+        const arts = await articulosDe(alt);
+        if (arts.some(conStock)) {
+          exactasNoEnPagina = opciones;
+          opciones = alt;
+          articulos = arts;
+          medidasRelajadas = true;
+          break;
+        }
+        primera ??= { alt, arts };
+      }
+      // Nada comprable en ningún paso y nada exacto: lo más parecido de la base
+      // técnica (sin stock), para dar al menos la referencia y el contacto.
+      if (!medidasRelajadas && !opciones.length && primera) {
+        opciones = primera.alt;
+        articulos = primera.arts;
+        medidasRelajadas = true;
+      }
+    }
     // Delante lo que encaja con lo pedido y tiene stock; hasta 6 para elegir.
     const preferidos = [...articulos.filter((a) => encaja(a) && a.stock > 0), ...articulos.filter((a) => !encaja(a) && a.stock > 0), ...articulos.filter((a) => a.stock <= 0)];
     const unicos = preferidos.length ? await hidratarProductos(preferidos.slice(0, 6).map((a) => ({ id: a.id, name: a.name })), groupId, customerId, 6) : [];
@@ -2511,7 +2618,9 @@ export async function runAgent(
     // juego si los hay; si no, lo que haya. Visto el 03-11-2026.
     if (!unicos.some(conStock)) {
       const vecinos = await Promise.all(
-        boresCercanos(medidas.di, 8).map(async (d) => {
+        // Solo ejes de verdad cercanos (±5 mm o ±10 %): para 280 mm, un eje de
+        // 190 no es "lo más cercano" de nada (visto el 13-12-2026).
+        boresCercanos(medidas.di, 8).filter((d) => Math.abs(d - medidas.di) <= Math.max(5, medidas.di * 0.1)).map(async (d) => {
           const lista = findByDimensions({ di: d, ...(medidas.proteccion ? { proteccion: medidas.proteccion } : {}) }, 6);
           const ps = (await articulosDe(lista.length ? lista : findByDimensions({ di: d }, 6))).filter(conStock);
           return { d, mejor: ps.find(encaja) ?? ps[0] };
@@ -2528,6 +2637,13 @@ export async function runAgent(
         escalation.needsHuman = true;
         escalation.reason ??= "alternativa_ofrecida";
         escalation.context ??= message.slice(0, 150);
+        const pedidoV = `dØ${medidas.di} mm` + (medidas.de ? ` × DØ${medidas.de} mm` : "") + (medidas.an ? ` × B${medidas.an} mm` : "");
+        fraseMedidas =
+          `De dØ${medidas.di} mm no tenemos ningún rodamiento a la venta en la página ahora mismo.` +
+          (exactasKb.length && (medidas.de || medidas.an)
+            ? ` Con ${pedidoV} existe el **${exactasKb[0].marca} ${exactasKb[0].referencia}**, pero no está a la venta en la página: ESGAS te lo puede conseguir por teléfono o e-mail.`
+            : "") +
+          ` Lo más cercano que sí tenemos, de otro diámetro de eje:`;
         notaConfirmar =
           `Comprueba con un calibre la medida real del eje: un agujero distinto no monta en el mismo eje. ` +
           `Si necesitas exactamente ${medidas.di} mm, ESGAS te lo mira por teléfono o e-mail.`;
@@ -2541,12 +2657,30 @@ export async function runAgent(
       }
     }
 
+    if (!opciones.length && !tarjetasFijas.length) {
+      escalation.needsHuman = true;
+      escalation.reason ??= "medida_no_disponible";
+      escalation.context ??= message.slice(0, 150);
+      const pedidoTxt = `dØ${medidas.di} mm` + (medidas.de ? ` × DØ${medidas.de} mm` : "") + (medidas.an ? ` × B${medidas.an} mm` : "");
+      messages.push({
+        role: "system",
+        content:
+          `🔒 MEDIDA NO DISPONIBLE — con ${pedidoTxt} no hay ningún rodamiento en la base técnica ni a la venta en la página, y no hay ninguno de un eje cercano. ` +
+          `Dilo en una frase y ofrece que ESGAS se lo busque por teléfono o e-mail (escalate_to_human). PROHIBIDO proponer referencias o medidas distintas, ni inventar ninguna. ${MODO_BREVE}`,
+      });
+    }
+
     if (opciones.length && !tarjetasFijas.length) {
       tecnicas.push(...opciones.slice(0, 4));
       const exactos = unicos.filter(encaja);
       // Con la protección que pide no hay nada en la página, pero sí con otra:
       // se ofrece lo más parecido diciéndolo claro (criterio del cliente, 03-11-2026).
       const soloParecido = exactos.length === 0 && unicos.length > 0;
+      const otroTipo = opciones.slice(0, 3).some((o) => {
+        const c = String(Object.entries(o.datos).find(([k]) => /^Clase de producto/i.test(k))?.[1] ?? "");
+        return !!c && !/contacto radial/i.test(c);
+      });
+      if (medidasRelajadas || soloParecido || otroTipo) sinCoincidenciaExacta = true;
       // Sin protección dicha: delante la que lleva tapa (junta de goma, la más
       // habitual), luego la metálica y al final la abierta.
       const ordenProt = (p: Product) => (medidas.proteccion ? 0 : ({ junta: 0, deflector: 1, abierto: 2 } as const)[proteccionDe(p.name)]);
@@ -2586,12 +2720,54 @@ export async function runAgent(
 
       const medidasTxt =
         `dØ${medidas.di} mm` + (medidas.de ? ` × DØ${medidas.de} mm` : "") + (medidas.an ? ` × B${medidas.an} mm` : "");
+      if (sinCoincidenciaExacta && tarjetasFijas.length) {
+        const dato = (o: TechInfo, re: RegExp) => Object.entries(o.datos).find(([k]) => re.test(k))?.[1];
+        const num = (o: TechInfo, re: RegExp) => Number(String(dato(o, re) ?? "").replace(",", "."));
+        const fichaDe = (p: { name: string }) => {
+          const b = partirReferencia(p.name.replace(/\([^)]*\)/g, " ")).base;
+          return opciones.find((o) => partirReferencia(o.referencia).base === b);
+        };
+        const fichasCartas = tarjetasFijas.map(fichaDe).filter((o): o is TechInfo => !!o);
+        const mm = (n: number) => String(n).replace(".", ",");
+        const todas = <T,>(xs: T[]) => xs.length > 0 && xs.every((x) => x === xs[0]);
+        const cambios: string[] = [];
+        const variables: string[] = [];
+        for (const [pedido, re, nombre] of [
+          [medidas.de, /^Diámetro exterior/i, "el exterior"],
+          [medidas.an, /^Ancho/i, "el ancho"],
+        ] as const) {
+          if (!pedido || !fichasCartas.length) continue;
+          const vals = fichasCartas.map((o) => num(o, re)).filter((v) => Number.isFinite(v) && v > 0);
+          if (todas(vals) && Math.abs(vals[0] - pedido) > 0.01) cambios.push(`${nombre} pasa de ${mm(pedido)} a ${mm(vals[0])} mm`);
+          else if (vals.length && !todas(vals) && vals.some((v) => Math.abs(v - pedido) > 0.01)) variables.push(nombre.replace(/^el /, "otro "));
+        }
+        if (variables.length) cambios.push(`mismo eje, con ${variables.join(" y ")}, mira cada una`);
+        const nombreProt = { junta: "con junta de goma", deflector: "con tapa metálica", abierto: "abierto, sin tapas" } as const;
+        const protPedida = medidas.proteccion === "ambas" ? "con tapas" : medidas.proteccion ? nombreProt[medidas.proteccion as keyof typeof nombreProt] : null;
+        if (protPedida && !tarjetasFijas.some(encaja)) {
+          const prots = tarjetasFijas.map((p) => proteccionDe(p.name));
+          cambios.push(todas(prots) ? `no va ${protPedida}, sino ${nombreProt[prots[0]].replace(/^con /, "con ")}` : `ninguno va ${protPedida}`);
+        }
+        const clases = [...new Set(fichasCartas.map((o) => String(dato(o, /^Clase de producto/i) ?? "")).filter((c) => c && !/contacto radial/i.test(c)))];
+        const tipo = clases.length === 1 ? `es un ${clases[0].toLowerCase()}, otro tipo de rodamiento: comprueba que es el que lleva tu máquina` : clases.length ? `son de otros tipos de rodamiento (${clases.map((c) => c.toLowerCase()).join(", ")}): comprueba que es el que lleva tu máquina` : "";
+        const pedidoTxt = medidasTxt + (protPedida ? `, ${protPedida},` : "");
+        const claseExacta = exactasNoEnPagina.length ? String(dato(exactasNoEnPagina[0], /^Clase de producto/i) ?? "") : "";
+        const existe = exactasNoEnPagina.length
+          ? ` Con esas medidas existe el **${exactasNoEnPagina[0].marca} ${exactasNoEnPagina[0].referencia}**${claseExacta && !/contacto radial/i.test(claseExacta) ? ` (${claseExacta.toLowerCase()})` : ""}, pero no está a la venta en la página: ESGAS te lo puede conseguir por teléfono o e-mail.`
+          : "";
+        const detalle = [...cambios, ...(tipo ? [tipo] : [])];
+        fraseMedidas = medidasRelajadas
+          ? `De ${pedidoTxt} no tenemos ninguno exacto a la venta en la página.${existe} Lo más parecido que sí tenemos${detalle.length ? ` (${detalle.join("; ")})` : ""}:`
+          : // Medidas exactas, pero otro tipo u otra protección: no es "no hay", es "esto es lo que hay".
+            `Con ${medidasTxt} lo que tenemos${clases.length === 1 ? ` es un ${clases[0].toLowerCase()}, otro tipo de rodamiento` : clases.length ? ` es de otros tipos de rodamiento (${clases.map((c) => c.toLowerCase()).join(", ")})` : ""}${cambios.length ? `${clases.length ? "; " : " "}${cambios.join("; ")}` : ""}${clases.length ? ": comprueba que es el que lleva tu máquina" : ""}:`;
+      }
       const lineasKb = opciones
         .slice(0, 6)
         .map((o) => {
           const d = o.datos;
           const val = (re: RegExp) => Object.entries(d).find(([k]) => re.test(k))?.[1];
-          return `- ${o.marca} ${o.referencia}: dØ${val(/^Diámetro interior/i)} × DØ${val(/^Diámetro exterior/i)} × B${val(/^Ancho/i)} mm · junta: ${val(/^Junta/i) ?? "abierto"}`;
+          const clase = val(/^Clase de producto/i);
+          return `- ${o.marca} ${o.referencia}${clase ? ` (${String(clase).toLowerCase()})` : ""}: dØ${val(/^Diámetro interior/i)} × DØ${val(/^Diámetro exterior/i)} × B${val(/^Ancho/i)} mm · junta: ${val(/^Junta/i) ?? "abierto"}`;
         })
         .join("\n");
       const lineasPagina = candidatos.length
@@ -2608,7 +2784,10 @@ export async function runAgent(
             ? `${MODO_BREVE} Pon las piezas de la lista de la página debajo de tu frase, una por línea. `
             : `Si hay alguna en la página, preséntala con su ficha técnica completa, su precio y su stock, y cierra ofreciendo la compra de las unidades que pide si hay stock suficiente. `) +
           (medidasRelajadas
-            ? `Con las medidas exactas o la protección que pide no hay ninguna referencia. EMPIEZA diciéndolo: "Con ${medidasTxt} exactas no hay ninguno" y, en la misma frase, QUÉ medida cambia en lo que ofreces (p.ej. "el exterior pasa de 62 a 72 mm"). Ofrece estas como lo más parecido, sin decir que le valen ni que son equivalentes. `
+            ? (exactasNoEnPagina.length
+                ? `Con esas medidas exactas existe ${exactasNoEnPagina.slice(0, 2).map((o) => `${o.marca} ${o.referencia}${o.datos["Clase de producto"] ? ` (${String(o.datos["Clase de producto"]).toLowerCase()})` : ""}`).join(" / ")}, pero NO está a la venta en la página: dilo y ofrece el contacto para conseguirla. `
+                : "") +
+              `Con las medidas exactas o la protección que pide no hay ninguna a la venta. EMPIEZA diciéndolo: "Con ${medidasTxt} exactas no hay ninguno" y, en la misma frase, QUÉ medida cambia en lo que ofreces (p.ej. "el exterior pasa de 62 a 72 mm"). Ofrece estas como lo más parecido, sin decir que le valen ni que son equivalentes. `
             : medidas.de || medidas.an
               ? `Estas referencias cumplen EXACTAMENTE las medidas que da el cliente (${medidasTxt}); dilo así. PROHIBIDO ofrecer o mencionar cualquier otra referencia de otras medidas. `
               : "") +
@@ -2631,6 +2810,12 @@ export async function runAgent(
             : "") +
           (!medidas.de && !variasOpciones
             ? `Como solo ha dado el eje y hay varios exteriores y anchos posibles, enseña la más habitual (serie 62) y dile qué ha supuesto y que confirme el diámetro exterior y el ancho para darle la exacta. `
+            : "") +
+          (otroTipo
+            ? `OJO: alguna de estas opciones NO es un rodamiento rígido de bolas (mira su clase entre paréntesis: axial, de rodillos, autoalineable…). Dilo en la primera frase, con su tipo, y pide que confirme que es el tipo que lleva su máquina: con las mismas medidas, un tipo distinto no hace el mismo trabajo. `
+            : "") +
+          (candidatos.some(conStock)
+            ? `La lista de referencias estándar es SOLO para que sepas las medidas: PROHIBIDO copiarla o enumerar variantes que no están en la lista de la página (el cliente creería que se pueden comprar). Presenta solo las de la página. `
             : "") +
           `Si ninguna está en la página, da igualmente las referencias estándar de arriba con sus medidas y ofrece el contacto al final para conseguirlas. ` +
           `PROHIBIDO responder solo con un escalado, decir que no hay nada o derivar a un técnico sin dar estas opciones.`,
@@ -2845,7 +3030,7 @@ export async function runAgent(
           "\n\nSi va montado junto a un retén, conviene cambiarlo también al sustituir el rodamiento: dime sus medidas (eje × alojamiento × ancho, por ejemplo 25×52×7) y te lo busco."
         : texto;
     return {
-      output: conVentaCruzada,
+      output: fraseMedidas ? conPrimeraFrase(conVentaCruzada, fraseMedidas) : conVentaCruzada,
       products: productos,
       needsHuman: escalation.needsHuman,
       humanContext: escalation.context,
@@ -2853,6 +3038,7 @@ export async function runAgent(
       uso,
       tecnicas,
       ...(alternativa ? { alternativa } : {}),
+      ...(sinCoincidenciaExacta ? { sinCoincidenciaExacta } : {}),
       ...(productos.length && notaConfirmar ? { notaFinal: notaConfirmar } : {}),
     };
   };
