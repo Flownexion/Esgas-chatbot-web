@@ -269,7 +269,11 @@ export function esquemaOpciones(fichas: FichaTecnica[], productos: OpcionTienda[
       if (typeof p.stock === "number") partes.push(p.stock > 0 ? `${p.stock} uds en stock` : "sin stock");
       if (typeof p.price === "number" && p.price > 0) partes.push(`${euros(p.price)} sin IVA`);
     } else if (productos.length) {
-      partes.push("no disponible en la página");
+      // La exacta no está, pero sí la misma pieza con otro juego (6205 ZZ → 6205
+      // ZZ C3): decirlo, no "no disponible". Visto el 13-12-2026.
+      const sinJuego = (s: string) => normNombre(s).replace(/C[2-5]|CN|CM/g, "");
+      const variante = productos.find((x) => (x.stock ?? 0) > 0 && sinJuego(x.name) === sinJuego(f.titulo));
+      partes.push(variante ? `sin stock; sí hay **${variante.name.replace(/^RODAMIENTOS?\s+/i, "")}** (${variante.stock} uds)` : "no disponible en la página");
     }
     lineas.push(`- ${partes.join(" · ")}`);
   }

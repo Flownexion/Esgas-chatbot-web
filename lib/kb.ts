@@ -533,6 +533,15 @@ function sanearCampos(row: TechEntry): { campos: Record<string, string | number>
       avisos.push("El peso de esta referencia en la base de datos es incoherente con sus medidas y se ha omitido: no lo des.");
     }
   }
+  // Capacidad estática imposible en un rígido de bolas: C0 nunca llega a 4
+  // veces C (en axiales y agujas axiales sí es normal, por eso solo radiales).
+  // Visto el 13-12-2026: SNR 623ZZ/623ZZC3 con C 0,68 kN y C0 "230 kN" (el
+  // Excel lo trae en N). No se adivina la unidad: se omite y se avisa.
+  const cdin = n("cdin"), cest = n("cest");
+  if (cdin !== null && cest !== null && /contacto radial/i.test(String(c.clase ?? "")) && cest > cdin * 4) {
+    delete c.cest;
+    avisos.push("La capacidad de carga estática de esta referencia en la base de datos es incoherente y se ha omitido: no la des; si la piden, confírmala con search_official_source o por contacto.");
+  }
   return { campos: c, avisos };
 }
 
@@ -1701,6 +1710,31 @@ export function medidasDelMensaje(mensaje: string): CriterioMedidas | null {
   const m = String(mensaje ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const num = String.raw`(\d+(?:[.,]\d+)?)`;
   const mm = String.raw`\s*(?:mm|mms|milimetros)?`;
+  const aNum = (s: string) => Number(s.replace(",", "."));
+  const proteccionDe = (): Proteccion | undefined =>
+    /(goma|caucho|2rs|estanc|sellad|junta)/.test(m) ? "junta"
+    : /(metalic|chapa|\bzz\b|deflector)/.test(m) ? "deflector"
+    : /(tapa|tapad|cerrad|blindad|protegid|proteccion)/.test(m) ? "ambas"
+    : /(abierto|sin tapa|sin proteccion)/.test(m) ? "abierto"
+    : undefined;
+  const juegoDe = () => /\bc([2-5])\b/.exec(m)?.[0].toUpperCase();
+
+  // "30x62x16", "30 x 62 x 16 mm", "30*62*16": eje × exterior × ancho.
+  // Visto el 13-12-2026: "rodamiento 30x62x16" no se leía como medidas y el
+  // bot acababa ofreciendo un 6306 (30×72×19). Un retén, una correa o una
+  // junta se escriben igual: si el cliente nombra otra familia, no es un
+  // rodamiento; si no nombra ninguna, solo se toma como rodamiento cuando de
+  // verdad existe uno con esas tres medidas exactas en la base técnica.
+  const triple = new RegExp(num + String.raw`\s*(?:mm)?\s*[x×*]\s*` + num + String.raw`\s*(?:mm)?\s*[x×*]\s*` + num + mm).exec(m);
+  if (triple && !/(reten|correa|junta torica|\bjunta\b|o-?ring|torica|casquillo|taper|polea|cadena|manguito|chaveta|tornillo|tubo|racor)/.test(m)) {
+    const [di, de, an] = [aNum(triple[1]), aNum(triple[2]), aNum(triple[3])];
+    if (di > 0 && de > di && an > 0 && di <= 600) {
+      const proteccion = proteccionDe();
+      const juego = juegoDe();
+      const cr: CriterioMedidas = { di, de, an, ...(proteccion ? { proteccion } : {}), ...(juego ? { juego } : {}) };
+      if (/rodamiento|cojinete|bearing/.test(m) || findByDimensions({ di, de, an }, 1).length) return cr;
+    }
+  }
   // Primero "25 mm de eje" (número delante) y después "eje de 25": al revés,
   // "25 mm de eje y 52 de exterior" se leía como eje de 52.
   const interior =
@@ -1721,13 +1755,13 @@ export function medidasDelMensaje(mensaje: string): CriterioMedidas | null {
   const ext =
     new RegExp(num + mm + String.raw`\s+(?:de\s+)?(?:diametro\s+)?exterior`).exec(m) ??
     new RegExp(String.raw`(?:diametro\s+exterior|\bexterior\b)\D{0,20}?` + num + mm).exec(m);
-  const anc = new RegExp(String.raw`(?:ancho|anchura|espesor|grosor)\D{0,15}?` + num + mm).exec(m);
-  let proteccion: Proteccion | undefined;
-  if (/(goma|caucho|2rs|estanc|sellad|junta)/.test(m)) proteccion = "junta";
-  else if (/(metalic|chapa|\bzz\b|deflector)/.test(m)) proteccion = "deflector";
-  else if (/(tapa|tapad|cerrad|blindad|protegid|proteccion)/.test(m)) proteccion = "ambas";
-  else if (/(abierto|sin tapa|sin proteccion)/.test(m)) proteccion = "abierto";
-  const juego = /\bc([2-5])\b/.exec(m)?.[0].toUpperCase();
+  // "ancho 16" y también "16 de ancho" (número delante). Visto el 13-12-2026:
+  // "30 de eje, 62 de exterior y 16 de ancho" perdía el ancho.
+  const anc =
+    new RegExp(num + mm + String.raw`\s+(?:de\s+)?(?:ancho|anchura|espesor|grosor)`).exec(m) ??
+    new RegExp(String.raw`(?:ancho|anchura|espesor|grosor)\D{0,15}?` + num + mm).exec(m);
+  const proteccion = proteccionDe();
+  const juego = juegoDe();
   return {
     di,
     ...(ext ? { de: Number(ext[1].replace(",", ".")) } : {}),

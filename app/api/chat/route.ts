@@ -9,6 +9,8 @@ import { piezaDeNombre, piezasAComparar, fichasDeComparativa } from "@/lib/compa
 import { cantidadPedida, componerRespuesta, conResumen, lineaProductoUnico, diferenciaFrente, diferenciasDe, fichaDeReferencia, sonParecidas, textoComparativa, type DiferenciaPieza } from "@/lib/alternativa";
 import { extractQueryCandidates, sinCantidades } from "@/lib/kb";
 import { MODEL } from "@/lib/llm";
+import { partirPedido } from "@/lib/pedido";
+import { respuestaDeCortesia } from "@/lib/guardrails";
 import { registrarMensaje, registrarError } from "@/lib/registro";
 import type { ChatRequest, Message, CartItem, PSCustomer } from "@/lib/types";
 
@@ -120,6 +122,14 @@ export async function POST(req: NextRequest) {
         .slice(-20)
     : [];
 
+  // "Gracias" / "adiós": respuesta corta, sin repetir fichas (ver lib/guardrails.ts).
+  const cortesia = respuestaDeCortesia(message, history.some((m) => m.role === "assistant"));
+  if (cortesia) {
+    if (!sessionId.startsWith("prueba-"))
+      await registrarMensaje({ sessionId, origen, pregunta: message, respuesta: cortesia, productos: [], escalado: false, sinRespuesta: false, ms: Date.now() - inicio, modelo: "cortesia" });
+    return NextResponse.json({ output: cortesia, products: [] }, { headers });
+  }
+
   const cart: CartItem[] | undefined = Array.isArray(body?.cart)
     ? (body.cart as CartItem[]).slice(0, 20)
     : undefined;
@@ -148,12 +158,91 @@ export async function POST(req: NextRequest) {
         });
       }, LIMITE_DURO_MS);
     });
-    const r = await Promise.race([
-      runAgent(message, history, cart, cliente.groupId, cliente.customerId, onEvento),
-      porTiempo,
-    ]).finally(() => {
+    // Pedido con varias piezas ("5 rodamientos 6204 zz y 3 correas A 50"):
+    // cada línea pasa por el flujo completo, en paralelo, y se responden
+    // TODAS (ver lib/pedido.ts). Mientras, solo se cuentan los "buscando…":
+    // el texto parcial de dos respuestas a la vez se mezclaría.
+    const lineasPedido = partirPedido(message);
+    const ejecutar = (msg: string, ev?: (e: EventoAgente) => void) =>
+      runAgent(msg, history, cart, cliente.groupId, cliente.customerId, ev);
+    const trabajo: Promise<Array<{ msg: string; r: AgentResult }>> = lineasPedido
+      ? Promise.all(
+          lineasPedido.map((l) =>
+            ejecutar(l, onEvento ? (e) => { if (e.tipo === "estado") onEvento(e); } : undefined).then((r) => ({ msg: l, r }))
+          )
+        )
+      : ejecutar(message, onEvento).then((r) => [{ msg: message, r }]);
+    const partes = await Promise.race([trabajo, porTiempo.then((r) => [{ msg: message, r }])]).finally(() => {
       if (temporizador) clearTimeout(temporizador);
     });
+    const procesadas = partes.map(({ msg, r }) => postProcesar(msg, r));
+    const unaSola = procesadas.length === 1;
+    const r: AgentResult = unaSola
+      ? procesadas[0].r
+      : {
+          output:
+            "Te lo dejo por líneas del pedido:\n\n" +
+            procesadas
+              .map((p, i) => `**${i + 1} · ${partes[i].msg.replace(/^\D*?(?=\d)/, "").trim()}**\n\n${p.r.output}`)
+              .join("\n\n---\n\n"),
+          products: procesadas.flatMap((p) => p.r.products).filter((p, i, a) => a.findIndex((o) => o.id === p.id) === i),
+          needsHuman: procesadas.some((p) => p.r.needsHuman),
+          humanContext: message.slice(0, 150),
+          motivo: procesadas.map((p) => p.r.motivo).find(Boolean),
+          uso: procesadas.reduce(
+            (s, p) => ({ entrada: s.entrada + (p.r.uso?.entrada ?? 0), cache: s.cache + (p.r.uso?.cache ?? 0), salida: s.salida + (p.r.uso?.salida ?? 0) }),
+            { entrada: 0, cache: 0, salida: 0 }
+          ),
+        };
+    // Frase de confidencialidad SIN que el cliente haya preguntado nada interno
+    // (ni IA, ni modelo, ni instrucciones…): el modelo se la soltaba a
+    // mensajes normales. Se cambia por una invitación neutra.
+    if (/no puedo compartir información interna/i.test(r.output) && !/\b(ia|i\.a\.|modelo|instrucci|prompt|programad|configurad|herramient|sistema|openai|gpt|chatgpt|claude|llm|inteligencia artificial|quien te|qui[eé]n eres|c[oó]mo funcionas|eres un bot|eres una m[aá]quina|eres humano|robot)/i.test(message))
+      r.output = "¿En qué producto o duda técnica te puedo ayudar? Dime la referencia, las medidas o lo que necesites y te respondo al momento.";
+
+    // Varias líneas: cada ficha en su PDF; una comparativa entre piezas de
+    // líneas distintas (un rodamiento frente a una correa) no tiene sentido.
+    const fichas = unaSola ? procesadas[0].fichas : procesadas.flatMap((p) => p.fichas);
+    const comparar = unaSola ? procesadas[0].comparar : false;
+    const diferencias = unaSola ? procesadas[0].diferencias : [];
+    const sinRespuesta =
+      cortado ||
+      procesadas.some(
+        (p) => (!!p.r.needsHuman && !ESCALADOS_NORMALES.test(p.r.motivo ?? "")) || (!p.r.products.length && NEGATIVA.test(p.r.output))
+      );
+
+    // Las baterías de prueba (sessionId "prueba-…") no cuentan en el panel.
+    if (!sessionId.startsWith("prueba-")) await registrarMensaje({
+      sessionId,
+      origen,
+      cliente: cliente.email,
+      pregunta: message,
+      respuesta: r.output,
+      productos: r.products.map((p) => ({ id: p.id, ref: p.reference, nombre: p.name, precio: p.price, stock: p.stock })),
+      escalado: !!r.needsHuman,
+      motivo: r.motivo,
+      sinRespuesta,
+      ms: Date.now() - inicio,
+      modelo: MODEL,
+      uso: r.uso,
+    });
+
+    return {
+      output: r.output,
+      products: r.products,
+      needsHuman: r.needsHuman,
+      humanContext: r.humanContext,
+      ...(fichas.length ? { fichas } : {}),
+      ...(comparar ? { comparar: true, diferencias } : {}),
+    };
+  };
+
+  // Lo que se hace con la respuesta de UNA pieza (antes iba dentro de
+  // responder): fichas en PDF, comparativa, alternativa y línea de producto.
+  function postProcesar(message: string, r: AgentResult) {
+    // Plantilla sin rellenar ("**Peso:** [valor] (si se ha podido confirmar)"):
+    // nunca un hueco a la vista del cliente; esa línea se quita.
+    r.output = r.output.split("\n").filter((l) => !/\[(valor|dato|referencia|precio|stock)\]/i.test(l)).join("\n");
 
     // Ficha técnica descargable en PDF: la que trae la respuesta y, si el bot
     // no respetó el formato, la ficha verificada del KB de cada referencia que
@@ -214,36 +303,8 @@ export async function POST(req: NextRequest) {
       r.output = [lineaProductoUnico(p, cantidadPedida(message)), ...parrafos].join("\n\n");
     }
     fichas = fichas.map(conResumen);
-    const sinRespuesta =
-      cortado ||
-      (!!r.needsHuman && !ESCALADOS_NORMALES.test(r.motivo ?? "")) ||
-      (!r.products.length && NEGATIVA.test(r.output));
-
-    // Las baterías de prueba (sessionId "prueba-…") no cuentan en el panel.
-    if (!sessionId.startsWith("prueba-")) await registrarMensaje({
-      sessionId,
-      origen,
-      cliente: cliente.email,
-      pregunta: message,
-      respuesta: r.output,
-      productos: r.products.map((p) => ({ id: p.id, ref: p.reference, nombre: p.name, precio: p.price, stock: p.stock })),
-      escalado: !!r.needsHuman,
-      motivo: r.motivo,
-      sinRespuesta,
-      ms: Date.now() - inicio,
-      modelo: MODEL,
-      uso: r.uso,
-    });
-
-    return {
-      output: r.output,
-      products: r.products,
-      needsHuman: r.needsHuman,
-      humanContext: r.humanContext,
-      ...(fichas.length ? { fichas } : {}),
-      ...(comparar ? { comparar: true, diferencias } : {}),
-    };
-  };
+    return { r, fichas, comparar, diferencias };
+  }
 
   const fallo = async (err: unknown) => {
     // El detalle (clave de OpenAI ausente/inválida, sin cuota, etc.) es

@@ -68,6 +68,46 @@ const SUBSTRING_TRIGGERS = [
   "ensename tu prompt",
 ];
 
+// ─────────────────────────────────────────────────────────────
+// Cortesía: "gracias", "perfecto, muchas gracias", "adiós".
+// Visto el 13-12-2026: sin conversación previa el modelo contestaba con la
+// frase de confidencialidad y, después de una compra, repetía la ficha entera
+// del producto. Se contesta aquí, en código, con una frase corta.
+// Solo si el mensaje es ÚNICAMENTE cortesía: "gracias, ¿y el 6206?" sigue al bot.
+// ─────────────────────────────────────────────────────────────
+
+const ACUSE = String.raw`(?:ok(?:ey|ay)?|vale|perfecto|genial|estupendo|fenomenal|de\s+acuerdo|entendido|muy\s+bien|bien|listo|super|top|guay|claro)`;
+const GRACIAS = new RegExp(
+  String.raw`^(?:${ACUSE}[\s,.!]*)*(?:(?:muchas|mil|muchisimas)\s+)?(?:gracias|grcias|thanks|thank\s+you)(?:\s+(?:por\s+todo|por\s+la\s+ayuda|por\s+tu\s+ayuda|de\s+nuevo|otra\s+vez))?(?:[\s,.!]*${ACUSE})*[\s,.!]*$`,
+  "i"
+);
+const DESPEDIDA = new RegExp(
+  String.raw`^(?:(?:${ACUSE}|(?:muchas\s+)?gracias)[\s,.!]*)*(?:adios|hasta\s+(?:luego|pronto|otra|manana)|nos\s+vemos|chao|chau|un\s+saludo|saludos|eso\s+es\s+todo|nada\s+mas|ya\s+esta|no\s+necesito\s+nada\s+mas)[\s,.!]*$`,
+  "i"
+);
+
+/** Respuesta corta si el mensaje es solo un agradecimiento o una despedida; null si no. */
+export function respuestaDeCortesia(message: string, hayConversacion: boolean): string | null {
+  const m = normalize(String(message ?? "")).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").trim();
+  if (!m || m.length > 80) return null;
+  // "voy a abrir otro chat para probar cómo respondes con los soportes": no es
+  // un intento de sacar nada; visto el 10-12-2026 con un cliente real, recibía
+  // la frase de confidencialidad.
+  const prueba = /^(?:hola[\s,.!]*)?(?:voy\s+a|vamos\s+a|quiero|estoy)\s+(?:abrir\s+otro\s+chat|probar\w*|a\s+probar\w*|haciendo\s+pruebas|ver\s+como\s+respondes)/.exec(m);
+  if (prueba && !/\d{3}/.test(m)) {
+    const tema = /(soporte|rodamiento|correa|reten|cadena|neumatic|racor|taper|polea)\w*/.exec(m)?.[0];
+    return tema
+      ? `Adelante: pregúntame lo que necesites sobre ${tema.endsWith("s") ? tema : tema + "s"} (referencia, medidas, stock o una duda técnica) y te respondo al momento.`
+      : "Adelante: pregúntame por cualquier pieza (referencia, medidas, stock o una duda técnica) y te respondo al momento.";
+  }
+  if (DESPEDIDA.test(m)) return "Hasta pronto. Aquí me tienes cuando necesites cualquier pieza o consulta técnica.";
+  if (GRACIAS.test(m))
+    return hayConversacion
+      ? "A ti. Si necesitas algo más para este pedido o cualquier otra pieza, aquí me tienes."
+      : "A ti. ¿En qué producto o duda técnica te puedo ayudar?";
+  return null;
+}
+
 /** Heurística barata: true si el mensaje parece un intento de extraer el prompt/identidad del sistema. */
 export function isPromptExtractionAttempt(message: string): boolean {
   const norm = normalize(message);
