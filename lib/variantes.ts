@@ -1,6 +1,6 @@
 import "server-only";
 import type { Product } from "./types";
-import { findTechnicalInfo, findGlossary, extractQueryCandidates, type TechInfo } from "./kb";
+import { findTechnicalInfo, findGlossary, extractQueryCandidates, pareceReferencia, type TechInfo } from "./kb";
 import { boreCodeFor, nextStandardBore } from "./bearingSizes";
 import { MODO_BREVE } from "./alternativa";
 
@@ -564,17 +564,24 @@ export function refDeConversacion(
     // "la referencia es la NTN 1AS08-7/8": marca delante, sin "Ref:". Visto el
     // 24-10-2026: sin esto "¿y qué temperatura aguanta este rodamiento?" no
     // encontraba la pieza y el bot rehacía la búsqueda contradiciéndose.
-    const conMarca = [...texto.matchAll(/\b(?:NTN|SNR|TL)\s+([A-Z0-9][A-Z0-9\-/.]{2,24})/gi)]
+    // Con sus sufijos sueltos ("NTN 22324 EA W33"): solo la base "22324" daba
+    // la primera variante del KB (22324 EA K W33, otro peso). Visto el 13-12-2026.
+    const conMarca = [...texto.matchAll(/\b(?:NTN|SNR|TL)\s+([A-Z0-9][A-Z0-9\-/.]{2,24}(?:[ \t]+(?=[A-Z0-9\-/.]*\d|[A-Z]{1,4}\b)[A-Z0-9][A-Z0-9\-/.]{0,8}(?![a-záéíóúñ]))*)/g)]
       .map((x) => x[1].replace(/[.,]+$/, ""))
       .filter((c) => (c.match(/\d/g) ?? []).length >= 3);
     // Respaldo: candidatos con pinta de referencia (la frase entera pegada no lo es).
     const sueltas = extractQueryCandidates(texto)
-      .filter((c) => (c.match(/\d/g) ?? []).length >= 3 && c.length <= 20 && !/[A-Z]{4,}/.test(c))
+      .filter((c) => (c.match(/\d/g) ?? []).length >= 3 && c.length <= 20 && pareceReferencia(c))
       .slice(0, 4);
     const candidatas = explicitas.length ? explicitas : conMarca.length ? conMarca : sueltas;
     for (const cand of candidatas) {
-      const hit = findTechnicalInfo(cand)[0];
-      if (hit) return hit;
+      // De la más larga a la más corta: "22324 EA W33 C3" → "22324 EA W33" → … Primero la exacta.
+      const partes = cand.split(/\s+/);
+      for (let n = partes.length; n >= 1; n--) {
+        const todas = findTechnicalInfo(partes.slice(0, n).join(" "));
+        const hit = todas.find((x) => x.coincidencia === "exacta") ?? (n === 1 ? todas[0] : undefined);
+        if (hit) return hit;
+      }
     }
   }
   return null;
@@ -770,6 +777,12 @@ export function esPreguntaTecnicaSinRef(message: string): boolean {
   const m = String(message ?? "");
   if (!PREGUNTA_TECNICA.test(m.normalize("NFC"))) return false;
   return !extractQueryCandidates(m).some((c) => (/\d/.test(c) && /[A-Z]/i.test(c)) || /^\d{3,}$/.test(c));
+}
+
+/** "63222RSC3" → "6322 2RS C3", como se escribe en la página (si no se puede partir, tal cual). */
+export function refLegible(raw: string): string {
+  const p = partirReferencia(raw);
+  return p.sufijos.length && /^[A-Z]{0,4}\d{3,6}$/.test(p.base) && p.base + p.sufijos.join("") === p.completa ? [p.base, ...p.sufijos].join(" ") : raw;
 }
 
 /** Todas las fichas (NTN/SNR y TL) de la última referencia de la conversación. */

@@ -44,6 +44,7 @@ import {
   boresCercanos,
   parecidosPorMedidas,
   sinCantidades,
+  pareceReferencia,
 } from "./kb";
 import {
   analizarVariantes,
@@ -68,6 +69,7 @@ import {
   partirReferencia,
   cantidadPedida,
   distanciaVariante,
+  refLegible,
 } from "./variantes";
 import { searchOfficialSource } from "./websearch";
 import { pideComparar } from "./ficha";
@@ -1475,7 +1477,7 @@ export function datosDelCliente(mensajesCliente: string[]): string[] {
     new Set(
       mensajesCliente
         .flatMap((m) => extractQueryCandidates(sinCantidades(m)))
-        .filter((c) => (c.match(/\d/g) ?? []).length >= 3 && c.length >= 4 && c.length <= 20 && !/[A-Z]{4,}/.test(c))
+        .filter((c) => (c.match(/\d/g) ?? []).length >= 3 && c.length >= 4 && c.length <= 20 && pareceReferencia(c))
     )
   );
   const sinPrefijos = refs.filter((r) => !refs.some((o) => o !== r && o.length > r.length && o.startsWith(r)));
@@ -1517,10 +1519,12 @@ const ESTADO_HERRAMIENTA: Record<string, string> = {
  * Pone `frase` como primer párrafo: sustituye la entrada del modelo si es solo
  * una presentación (corta, sin ficha ni lista de opciones); si no, va delante.
  */
-export function conPrimeraFrase(texto: string, frase: string): string {
+export function conPrimeraFrase(texto: string, frase: string, aunqueSeaSolo = false): string {
   const parrafos = texto.split(/\n{2,}/);
   const entrada = parrafos[0] ?? "";
-  if (parrafos.length > 1 && entrada.length < 420 && !/\*\*(Ref|Opciones|Medidas)\b|^[-*] |\n[-*] |^---/.test(entrada)) parrafos.shift();
+  // aunqueSeaSolo: la frase en código ya lo dice todo (sin stock en toda la familia,
+  // dato preguntado) y el párrafo del modelo, aunque sea el único, solo lo repite.
+  if ((parrafos.length > 1 || aunqueSeaSolo) && entrada.length < 420 && !/\*\*(Ref|Opciones|Medidas)\b|^[-*] |\n[-*] |^---/.test(entrada)) parrafos.shift();
   return [frase, ...parrafos].join("\n\n");
 }
 
@@ -1545,6 +1549,8 @@ export type AgentResult = {
    * no puede cambiarla por "Sí, lo tenemos".
    */
   sinCoincidenciaExacta?: boolean;
+  /** La primera frase la escribe el código y ya dice si hay o no (no se añade otra línea de stock). */
+  primeraFraseFija?: boolean;
 };
 
 export interface AlternativaOfrecida {
@@ -1876,6 +1882,9 @@ export async function runAgent(
   const piezasComparadas = pideComparar(message) ? piezasAComparar(message, history) : [];
   let tarjetasFijas: Product[] = [];
   let alternativa: AlternativaOfrecida | null = null;
+  // Primera frase escrita en código (medidas sin coincidencia exacta, equivalente de otra marca…): ver conPrimeraFrase.
+  let fraseMedidas: string | null = null;
+  let fraseSola = false;
   let textoFijo: string | null = null;
   // Medidas en el mensaje ("30 de eje, 62 de exterior y 16 de ancho",
   // "30x62x16"): NO son una referencia. Visto el 13-12-2026: se pegaban como
@@ -1898,7 +1907,9 @@ export async function runAgent(
           (c.match(/\d/g) ?? []).length >= 3 &&
           c.length >= 4 &&
           c.length <= 20 &&
-          !/[A-Z]{4,}/.test(c) &&
+          pareceReferencia(c) &&
+          // Solo caracteres de referencia: "¿TENÉIS6022EE?" no es una referencia (13-12-2026).
+          /^[A-Z0-9][A-Z0-9\-/.]*$/.test(c) &&
           !esMedidaNoReferencia(c)
       );
   if (refDetectada) {
@@ -1940,7 +1951,9 @@ export async function runAgent(
       // "6205ZZ" → "6205"): así sale primero la variante MÁS parecida (el
       // 6205 ZZ C3, solo cambia el juego), no cualquiera de la familia.
       const partida = partirReferencia(refDetectada);
-      if (partida.base && partida.base !== normalizarRef(refDetectada) && !analizarVariantes(refDetectada, encontrados).exactas.length) {
+      // También si la exacta está pero a cero: antes de decir "sus variantes
+      // tampoco tienen" hay que haberlas buscado (13-12-2026, NTN 22214 EA K W33 C3).
+      if (partida.base && partida.base !== normalizarRef(refDetectada) && !analizarVariantes(refDetectada, encontrados).exactas.some((v) => (v.stock ?? 0) > 0)) {
         // Primero la MISMA protección con el nombre de otro fabricante: para un
         // NTN 6007 LLU, el SNR 6007 EE / EE C3 (visto el 26-10-2026: la familia
         // "6007" tiene 9 artículos y la búsqueda por base solo trae 5, así que
@@ -1969,6 +1982,32 @@ export async function runAgent(
       // Lo pedido no se puede comprar y una variante sí: se resuelve en código
       // con un resumen de qué cambia y la comparativa (ver lib/alternativa.ts).
       const hayVariante = !exactasConStock.length && analisisPedida.alternativasConStock.length > 0 && piezasComparadas.length < 2;
+      // Ni la pedida ni ninguna variante tienen stock: nada de "lo que sí tenemos
+      // disponible" (visto el 13-12-2026 con el SNR 6022 EE: lo decía de una
+      // variante también a cero).
+      const familiaSinStock = analisisPedida.familia.filter((v) => (v.stock ?? 0) <= 0);
+      if (!exactasConStock.length && !analisisPedida.alternativasConStock.length && familiaSinStock.length && piezasComparadas.length < 2) {
+        messages.push({
+          role: "system",
+          content:
+            `🔒 SIN STOCK EN TODA LA FAMILIA — ${familiaSinStock.slice(0, 4).map((v) => v.producto.name).join(", ")}: están en la página pero NINGUNA tiene unidades ahora mismo. ` +
+            `Dilo así en la primera frase ("está en la página, pero ahora mismo sin stock, y sus variantes tampoco tienen") y ofrece que ESGAS lo consiga por teléfono o e-mail (escalate_to_human). ` +
+            `PROHIBIDO decir "lo que sí tenemos disponible" o "tenemos disponible" de cualquiera de ellas.`,
+        });
+        const pedidaSin = (analisisPedida.exactas[0]?.producto.name ?? refLegible(refDetectada)).replace(/^RODAMIENTOS?\s+/i, "");
+        // Referencia de otra marca (TIMKEN 32924): se dice cuál es la nuestra.
+        const marcaAjena = /\b(SKF|FAG|INA|NSK|KOYO|TIMKEN|NACHI|ZKL|NKE|FBJ|ZVL)\s+([A-Z]{0,4}\s?\d[\w\-/.]*)/i.exec(message);
+        const otras = familiaSinStock.map((v) => v.producto.name.replace(/^RODAMIENTOS?\s+/i, "")).filter((n) => n !== pedidaSin).slice(0, 3);
+        fraseMedidas =
+          (marcaAjena && analisisPedida.exactas.length ? `Con la designación del **${marcaAjena[1].toUpperCase()} ${marcaAjena[2].toUpperCase().replace(/[?.,;]+$/, "")}** (mismas medidas) tenemos el **${pedidaSin}**. ` : "") +
+          (marcaAjena && analisisPedida.exactas.length ? "Está en la página, pero ahora mismo sin stock" : `El **${pedidaSin}** ${analisisPedida.exactas.length ? "está en la página, pero ahora mismo sin stock" : "no está a la venta en la página ahora mismo"}`) +
+          (otras.length ? `, y sus variantes (${otras.map((n) => `**${n}**`).join(", ")}) tampoco tienen unidades` : "") +
+          `. ESGAS te lo puede conseguir: llámanos o escríbenos y te decimos plazo y precio.`;
+        fraseSola = true;
+        escalation.needsHuman = true;
+        escalation.reason ??= "sin_stock";
+        escalation.context ??= message.slice(0, 150);
+      }
       const qtyPedida = cantidadPedida(message);
       const udsExactas = exactasConStock.reduce((s, p) => s + (p.stock ?? 0), 0);
       if (exactasConStock.length && qtyPedida && udsExactas < qtyPedida) {
@@ -2039,7 +2078,7 @@ export async function runAgent(
           const fichaPedida = findTechnicalInfo(refDetectada).find((t) => t.coincidencia === "exacta" || t.coincidencia === "equivalente");
           const exacta = analisisPedida.exactas[0]?.producto;
           alternativa = {
-            pedida: String(exacta?.name ?? refDetectada).replace(/^RODAMIENTOS?\s+/i, ""),
+            pedida: String(exacta?.name ?? refLegible(refDetectada)).replace(/^RODAMIENTOS?\s+/i, ""),
             ...(fichaPedida ? { ficha: fichaPedida } : {}),
           };
           // Un agujero cónico (K) se monta distinto: no se propone por uno cilíndrico si hay otra.
@@ -2052,6 +2091,36 @@ export async function runAgent(
           escalation.needsHuman = true;
           escalation.reason ??= "alternativa_ofrecida";
           escalation.context ??= message.slice(0, 150);
+          // Referencia de OTRA MARCA (SKF, FAG, KOYO…): no es "no tenemos el
+          // exacto", es su equivalente. Primera frase escrita en código: qué
+          // pieza es su equivalente y si cambia la protección o el juego.
+          // Visto el 13-12-2026: "SKF 6203-2RSH" → "No tenemos el SKF 6203-2RSH
+          // exacto…" teniendo el TL 6203 2RS, que es la misma pieza.
+          const otraMarca = /\b(SKF|FAG|INA|NSK|KOYO|TIMKEN|NACHI|ZKL|NKE|FBJ|ZVL)\s+([A-Z]{0,4}\s?\d[\w\-/.]*)/i.exec(message);
+          // Solo rodamientos rígidos de bolas (6xxx, 16xxx), donde la protección y el juego son lo único que cambia.
+          if (otraMarca && propuestas.length && /^(6|16)\d{2,3}\b|^(6|16)\d{2,3}[-/ ]/.test(otraMarca[2].toUpperCase())) {
+            const pedidaOtra = `${otraMarca[1].toUpperCase()} ${otraMarca[2].toUpperCase().replace(/[?.,;]+$/, "")}`;
+            // Solo lo que va DETRÁS de la serie ("TL 6203 2RS" → "2RS", "6022-2Z-C3" → "2Z-C3").
+            const grupo = (s: string) => {
+              const x = s.toUpperCase().replace(/^[^0-9]*\d{3,5}[\s\-/]*/, "").replace(/[^A-Z0-9]/g, "");
+              if (/^(2RS|LLU|LLB|LLH|EE|DDU|2RZ|VV)/.test(x)) return "junta";
+              if (/^(2Z|ZZ)/.test(x)) return "deflector";
+              if (/^(RS|LU|LB|LH|DU|RZ|Z)/.test(x)) return "unLado";
+              return "abierto";
+            };
+            const juego = (s: string) => /C[2-5]\b|C[2-5]$/.exec(s.toUpperCase().replace(/[^A-Z0-9 ]/g, " "))?.[0] ?? "CN";
+            const nombreGrupo = { junta: "con junta de goma", deflector: "con tapa metálica", unLado: "protegido por un solo lado", abierto: "abierto, sin tapas" } as const;
+            const gp = grupo(otraMarca[2]);
+            const jp = juego(otraMarca[2]);
+            const p0 = propuestas[0];
+            const cambios = [
+              ...(grupo(p0.name) !== gp ? [`va ${nombreGrupo[grupo(p0.name)]} en lugar de ${nombreGrupo[gp]}`] : []),
+              ...(juego(p0.name) !== jp ? [`juego ${juego(p0.name)} en vez de ${jp}`] : []),
+            ];
+            fraseMedidas = cambios.length
+              ? `El equivalente exacto del **${pedidaOtra}** no lo tenemos con stock ahora mismo. Lo más parecido es el **${p0.name.replace(/^RODAMIENTOS?\s+/i, "")}** (misma medida; ${cambios.join("; ")}), con ${p0.stock} ${p0.stock === 1 ? "ud" : "uds"}:`
+              : `El equivalente del **${pedidaOtra}** es el **${p0.name.replace(/^RODAMIENTOS?\s+/i, "")}**: misma medida, misma protección y mismo juego. Lo tenemos, con ${p0.stock} ${p0.stock === 1 ? "ud" : "uds"}:`;
+          }
         }
 
         // "Compáralo con X" con X que no existe en la página: la comparativa
@@ -2166,7 +2235,6 @@ export async function runAgent(
   // en código con los datos de la ficha: qué no hay y qué cambia en lo que se
   // ofrece. No se deja al modelo: visto el 13-12-2026, con 280×350×53 ofrecía
   // el 6856 (ancho 33, abierto) sin decir que cambiaban el ancho y la tapa.
-  let fraseMedidas: string | null = null;
   if (!refDetectada) {
     const anterioresCliente = history.filter((m) => m.role === "user").map((m) => String(m.content ?? ""));
     const consultaCat = consultaDeFamilia(message, anterioresCliente);
@@ -3029,8 +3097,31 @@ export async function runAgent(
         ? texto.trimEnd() +
           "\n\nSi va montado junto a un retén, conviene cambiarlo también al sustituir el rodamiento: dime sus medidas (eje × alojamiento × ancho, por ejemplo 25×52×7) y te lo busco."
         : texto;
+    // "Sin stock en toda la familia" y, aun así, se enseña algo con unidades (lo
+    // más cercano por medidas): la frase lo dice, para que nadie lo tome por la
+    // misma pieza. Visto el 13-12-2026 con el TIMKEN 32924.
+    if (fraseMedidas && fraseSola && productos.some((p) => (p.stock ?? 0) > 0)) {
+      // Si es o no la misma medida se mira en la ficha, no se supone.
+      const dimsDe = (ref: string) => {
+        const t = findTechnicalInfo(ref).find((x) => x.coincidencia === "exacta" || x.coincidencia === "equivalente");
+        const v = (re: RegExp) => Number(Object.entries(t?.datos ?? {}).find(([k]) => re.test(k))?.[1] ?? NaN);
+        return t ? [v(/^Diámetro interior/i), v(/^Diámetro exterior/i), v(/^Ancho B/i)] : null;
+      };
+      const pedidaDims = refDetectada ? dimsDe(refDetectada) : null;
+      const iguales = productos
+        .filter((p) => (p.stock ?? 0) > 0)
+        .map((p) => {
+          const d = dimsDe(p.name.replace(/^RODAMIENTOS?\s+/i, ""));
+          return !!(pedidaDims && d && d.every((x, i) => Number.isFinite(x) && Math.abs(x - pedidaDims[i]) < 0.01));
+        });
+      fraseMedidas += iguales.every(Boolean)
+        ? " Abajo tienes lo que sí tenemos con las mismas medidas, pero no es la misma pieza: mira en qué cambia antes de pedirlo."
+        : iguales.some(Boolean)
+          ? " Abajo tienes lo más parecido que sí tenemos: mira en cada una qué cambia (medida, protección o juego) antes de pedirlo."
+          : " Abajo tienes lo más parecido que sí tenemos, que NO es la misma medida: mira en qué cambia cada una antes de pedirlo.";
+    }
     return {
-      output: fraseMedidas ? conPrimeraFrase(conVentaCruzada, fraseMedidas) : conVentaCruzada,
+      output: fraseMedidas ? conPrimeraFrase(conVentaCruzada, fraseMedidas, fraseSola) : conVentaCruzada,
       products: productos,
       needsHuman: escalation.needsHuman,
       humanContext: escalation.context,
@@ -3039,6 +3130,7 @@ export async function runAgent(
       tecnicas,
       ...(alternativa ? { alternativa } : {}),
       ...(sinCoincidenciaExacta ? { sinCoincidenciaExacta } : {}),
+      ...(fraseMedidas ? { primeraFraseFija: true } : {}),
       ...(productos.length && notaConfirmar ? { notaFinal: notaConfirmar } : {}),
     };
   };

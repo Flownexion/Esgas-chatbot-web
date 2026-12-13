@@ -1188,7 +1188,35 @@ section("AUDITORÍA 26-10-2026 — fallos vistos en conversaciones reales");
   ok(kb4.extractQueryCandidates("necesito un NJ 2212 E C3").includes("NJ2212EC3"), "prefijo de letras + sufijos: NJ 2212 E C3");
   ok(kb4.extractQueryCandidates("ficha técnica del NTN 6907 ZZ/5K").includes("6907ZZ/5K"), "sufijo con código tras barra: 6907 ZZ/5K no se queda en 6907");
   ok(!kb4.extractQueryCandidates("rodamiento de 30 de eje").some((c) => /^DE\d/.test(c)), "«de 30» no se pega como referencia");
+  const dt = require("../lib/dato") as typeof import("../lib/dato");
+  ok(dt.fraseDato("¿cuánto pesa el SNR 6000?") === "Según la ficha oficial del **SNR 6000**: peso 20 g.", "peso preguntado: el valor de la ficha, en la primera frase");
+  ok(/velocidad límite 8\.700 rpm/.test(dt.fraseDato("velocidad límite del TL 6205 2RS") ?? "") && /equivalente \*\*SNR 6205 EE\*\*/.test(dt.fraseDato("velocidad límite del TL 6205 2RS") ?? ""), "TL: dato de su equivalente SNR, dicho así");
+  ok(/dØ50 × DØ90 × B24,75 mm/.test(dt.fraseDato("medidas del NTN 4T-32210") ?? ""), "medidas de un cónico, con decimales españoles");
+  ok(dt.fraseDato("rodamiento de 30 de eje, 62 de exterior y 16 de ancho") === null, "una búsqueda por medidas no es preguntar un dato");
+  ok(dt.fraseDato("quiero 10 rodamientos 6205 2rs") === null, "una compra no es preguntar un dato");
+  ok(/peso 66 g/.test(dt.fraseDato("¿y cuánto pesa?", [{ content: "¿tenéis el SNR 6004 C3?" }, { content: "Sí, lo tenemos: **SNR 6004 C3**\n\n**Ref: SNR 6004 C3**" }]) ?? ""), "seguimiento «¿y cuánto pesa?»: la pieza de la conversación");
+  ok(/NTN 22214 EA K W33 C3\*\*: peso 1\.520 g/.test(dt.fraseDato("peso del NTN 22214 EA K W33 C3") ?? ""), "con K: la ficha de la pieza exacta, no la del 22214 sin K");
+  ok(/NTN 6214LLUC3\/5K\*\*: peso 1\.070 g/.test(dt.fraseDato("peso del NTN 6214 LLU C3/5K") ?? ""), "6214 LLU C3/5K: la referencia entera, no la del 6214 LLU C3");
+  {
+    const vv = require("../lib/variantes") as typeof import("../lib/variantes");
+    ok(vv.refDeConversacion([{ content: "El **NTN 22324 EA W33** está en la página, pero ahora mismo sin stock" }])?.referencia === "22324EAW33", "seguimiento: «NTN 22324 EA W33» con sus sufijos, no el 22324 EA K W33");
+  }
+  {
+    const fic = [{ marca: "NTN", referencia: "X", coincidencia: "exacta", datos: { "Ancho B (mm)": 46.038, "Peso (g)": 1520, "Diámetro exterior DØ (mm)": 90 } }] as never;
+    ok(dt.decimalesEnEspanol("- **Ancho B:** 46.038 mm", fic) === "- **Ancho B:** 46,038 mm", "decimal con punto → coma (46.038 mm es 46,038)");
+    ok(dt.decimalesEnEspanol("pesa 1.520 g", fic) === "pesa 1.520 g", "miles con punto se respetan (1.520 g)");
+    ok(dt.decimalesEnEspanol("dØ50 × DØ90 × B24.75 mm", fic) === "dØ50 × DØ90 × B24,75 mm", "medidas con decimales → coma");
+  }
+  ok(/SNR 6000 C3\*\*: peso 20 g/.test(dt.fraseDato("¿cuánto pesa el SNR 6000 C3?") ?? ""), "SNR 6000 C3: la ficha de SNR (20 g), no la del NTN (19 g)");
+  ok(/NTN K18X24X13\*\*: carga dinámica \(C\) 11,6 kN/.test(dt.fraseDato("¿qué carga dinámica tiene el NTN K18X24X13?") ?? ""), "K18X24X13 es una referencia (jaula de agujas), no unas medidas");
+  {
+    const vl = require("../lib/variantes") as typeof import("../lib/variantes");
+    ok(vl.refLegible("63222RSC3") === "6322 2RS C3", "referencia legible: 63222RSC3 → 6322 2RS C3");
+    ok(vl.refLegible("NATV17LL/3AS") === "NATV17LL/3AS", "referencia con barra: se deja tal cual");
+  }
   const ag5 = require("../lib/agent") as typeof import("../lib/agent");
+  ok(ag5.conPrimeraFrase("El X está sin stock.", "Frase fija.", true) === "Frase fija.", "frase fija: sustituye el párrafo único que la repite");
+  ok(ag5.conPrimeraFrase("¿Va en un motor?", "Frase fija.") === "Frase fija.\n\n¿Va en un motor?", "sin el permiso, un párrafo único se conserva");
   ok(ag5.conPrimeraFrase("Con esas medidas tenemos estas:\n\n**Opciones:**\n- a", "De X no hay exacto:").startsWith("De X no hay exacto:\n\n**Opciones:**"), "la frase de medidas sustituye la entrada del modelo");
   ok(ag5.conPrimeraFrase("**Ref: X**\n\nficha", "De X no hay exacto:").startsWith("De X no hay exacto:\n\n**Ref: X**"), "si el texto empieza por la ficha, la frase va delante sin quitar nada");
   ok(ped.partirPedido("necesito un rodamiento de 30 de eje, 62 de exterior y 16 de ancho") === null, "las medidas no se parten como piezas");

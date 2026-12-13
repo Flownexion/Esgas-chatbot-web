@@ -26,7 +26,7 @@ function norm(s: unknown): string {
 // pegado como "3309"+"A") en vez de depender de que el modelo mande la
 // query ya limpia.
 const QUERY_NOISE =
-  /\b(SKF|FAG|INA|NSK|TIMKEN|KOYO|NACHI|ZKL|NKE|NTN|SNR|MARCA|REFERENCIA|REF|RODAMIENTO|RODAMIENTOS|EQUIVALENCIA|EQUIVALENTE|DE|DEL|EN|EL|LA|UN|UNA|Y|O|QUE|HAY|PARA|PUEDES|DECIRME|DIME|DIGA|DIGAME|CUAL|CUALES|TIENES|TIENE|TENEIS)\b/gi;
+  /(?<![\wÁÉÍÓÚÑáéíóúñ])(SKF|FAG|INA|NSK|TIMKEN|KOYO|NACHI|ZKL|NKE|NTN|SNR|MARCA|REFERENCIA|REF|RODAMIENTO|RODAMIENTOS|EQUIVALENCIA|EQUIVALENTE|DE|DEL|EN|EL|LA|UN|UNA|Y|O|QUE|QUÉ|HAY|PARA|PUEDES|DECIRME|DIME|DIGA|DIGAME|DÍGAME|CUAL|CUÁL|CUALES|CUÁLES|TIENES|TIENE|TENEIS|TENÉIS|TENÉS|TENEMOS|VENDÉIS|VENDEIS|BUSCO|NECESITO|QUIERO)(?![\wÁÉÍÓÚÑáéíóúñ])/gi;
 
 const PALABRA_NO_SUFIJO = new Set([
   "DE", "DEL", "EL", "LA", "LOS", "LAS", "EN", "CON", "POR", "SIN", "PARA", "UN", "UNA", "UNO",
@@ -625,6 +625,18 @@ function variantesSellado(c: string): string[] {
 // Campos que dependen del sufijo (sellado, juego): con la ficha de la
 // referencia BASE no se pueden dar como si fueran de la pedida.
 const CAMPOS_DEL_SUFIJO = ["vlim", "vref", "peso", "junta", "juntadesc", "tol", "toldesc"];
+
+/**
+ * ¿Puede ser una referencia este candidato de extractQueryCandidates? Cuatro
+ * letras seguidas suelen ser la frase pegada ("PESO6205"), pero también una
+ * cadena de sufijos real ("6203NRZZ", "22214EAKW33"): esa se acepta si la base
+ * técnica la tiene tal cual. Visto el 13-12-2026: "SNR 6203 NR ZZ" se quedaba
+ * en "6203NR" (abierto) y el bot comparaba contra otra pieza.
+ */
+export function pareceReferencia(c: string): boolean {
+  if (!/[A-Z]{4,}/.test(c)) return true;
+  return /^[A-Z0-9][A-Z0-9\-/.]*$/.test(c) && findTechnicalInfo(c).some((t) => t.coincidencia === "exacta");
+}
 
 export function findTechnicalInfo(query: string): TechInfo[] {
   // Códigos internos de TL en la página ("3362012RSTL" = TL 6201 2RS).
@@ -1760,7 +1772,8 @@ export function medidasDelMensaje(mensaje: string): CriterioMedidas | null {
   // junta se escriben igual: si el cliente nombra otra familia, no es un
   // rodamiento; si no nombra ninguna, solo se toma como rodamiento cuando de
   // verdad existe uno con esas tres medidas exactas en la base técnica.
-  const triple = new RegExp(num + String.raw`\s*(?:mm)?\s*[x×*]\s*` + num + String.raw`\s*(?:mm)?\s*[x×*]\s*` + num + mm).exec(m);
+  // Pegado a letras ("K18X24X13", jaula de agujas) es una referencia, no medidas (13-12-2026).
+  const triple = new RegExp(String.raw`(?<![a-z\d.,])` + num + String.raw`\s*(?:mm)?\s*[x×*]\s*` + num + String.raw`\s*(?:mm)?\s*[x×*]\s*` + num + mm).exec(m);
   if (triple && !/(reten|correa|junta torica|\bjunta\b|o-?ring|torica|casquillo|taper|polea|cadena|manguito|chaveta|tornillo|tubo|racor)/.test(m)) {
     const [di, de, an] = [aNum(triple[1]), aNum(triple[2]), aNum(triple[3])];
     if (di > 0 && de > di && an > 0 && di <= 600) {

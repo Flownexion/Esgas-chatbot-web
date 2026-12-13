@@ -259,11 +259,20 @@ const euros = (n: number) => n.toFixed(2).replace(".", ",") + " €";
  * que lee el cliente es la solución, una opción por línea, con medidas,
  * unidades y precio. Debajo van las diferencias, las fichas y los PDF.
  */
+/**
+ * El nombre con el que está en la página ("SNR 6203 NR ZZ") en vez del de la
+ * base técnica ("SNR 6203NRZZ"), cuando es la misma pieza (13-12-2026).
+ */
+function nombreVisible(titulo: string, productos: OpcionTienda[]): string {
+  const p = productos.find((x) => normNombre(x.name) === normNombre(titulo));
+  return p ? p.name.replace(/^RODAMIENTOS?\s+/i, "") : titulo;
+}
+
 export function esquemaOpciones(fichas: FichaTecnica[], productos: OpcionTienda[] = []): string {
   const lineas: string[] = [];
   for (const f of fichas) {
     const p = productos.find((x) => normNombre(x.name) === normNombre(f.titulo));
-    const partes = [`**${f.titulo}**`];
+    const partes = [`**${nombreVisible(f.titulo, productos)}**`];
     if (f.medidas) partes.push(f.medidas);
     if (p) {
       if (typeof p.stock === "number") partes.push(p.stock > 0 ? `${p.stock} uds en stock` : "sin stock");
@@ -320,7 +329,7 @@ export function textoComparativa(fichas: FichaTecnica[], diferencias: Diferencia
     else lineas.push(`- **${etiqueta}:**`, ...xs.map((x) => `  - ${x}`));
   };
   for (const d of diferencias) {
-    lineas.push(`**${d.titulo}** frente a **${d.frenteA}**:`);
+    lineas.push(`**${nombreVisible(d.titulo, productos)}** frente a **${nombreVisible(d.frenteA, productos)}**:`);
     sublista("Cambia", d.cambios);
     sublista("A favor", d.ventajas);
     sublista("En contra", d.inconvenientes);

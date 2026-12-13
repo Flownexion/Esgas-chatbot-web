@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { runAgent, LIMITE_DURO_MS, type AgentResult, type EventoAgente } from "@/lib/agent";
+import { runAgent, conPrimeraFrase, LIMITE_DURO_MS, type AgentResult, type EventoAgente } from "@/lib/agent";
 import { corsHeaders, preflight, getClientIp, isRateLimited } from "@/lib/http";
 import { verifyIdentityToken } from "@/lib/hmac";
 import { psGetCustomer, psGetCustomerById } from "@/lib/prestashop";
@@ -7,9 +7,10 @@ import { isPromptExtractionAttempt, IDENTITY_DEFLECTION } from "@/lib/guardrails
 import { fichaDesdeKb, fichasParaPdf, pideComparar, sinFichasNiDiferencias, type FichaTecnica } from "@/lib/ficha";
 import { piezaDeNombre, piezasAComparar, fichasDeComparativa } from "@/lib/comparar";
 import { cantidadPedida, componerRespuesta, conResumen, lineaProductoUnico, diferenciaFrente, diferenciasDe, fichaDeReferencia, sonParecidas, textoComparativa, type DiferenciaPieza } from "@/lib/alternativa";
-import { extractQueryCandidates, sinCantidades } from "@/lib/kb";
+import { extractQueryCandidates, sinCantidades, pareceReferencia } from "@/lib/kb";
 import { MODEL } from "@/lib/llm";
 import { partirPedido } from "@/lib/pedido";
+import { fraseDato, decimalesEnEspanol } from "@/lib/dato";
 import { respuestaDeCortesia } from "@/lib/guardrails";
 import { registrarMensaje, registrarError } from "@/lib/registro";
 import type { ChatRequest, Message, CartItem, PSCustomer } from "@/lib/types";
@@ -246,13 +247,18 @@ export async function POST(req: NextRequest) {
     // Miles al estilo inglés delante de rpm ("8,700 rpm"): en español se lee
     // 8,7. Se escriben con punto. Solo con rpm: "22,987 mm" es un decimal real.
     r.output = r.output.replace(/\b(\d{1,3}),(\d{3})(?=\s*(?:rpm|r\.p\.m|min-1|min⁻¹|vueltas))/gi, "$1.$2");
+    // Decimales con punto ("Ancho B: 46.038 mm"): en español se lee 46 mil. Se
+    // escriben con coma. "N.NNN" es ambiguo (1.520 g son mil quinientos veinte):
+    // con tres cifras solo se cambia si ese valor decimal está en la ficha.
+    // Visto el 13-12-2026 con el NTN 4T-67388.
+    r.output = decimalesEnEspanol(r.output, r.tecnicas ?? []);
 
     // Ficha técnica descargable en PDF: la que trae la respuesta y, si el bot
     // no respetó el formato, la ficha verificada del KB de cada referencia que
     // consultó y nombra (ver fichasParaPdf en lib/ficha.ts).
     // Comparativa en PDF solo si el cliente ha pedido comparar (o ha nombrado
     // dos referencias); si no, cada ficha por separado.
-    const refsMensaje = extractQueryCandidates(sinCantidades(message)).filter((c) => (c.match(/\d/g) ?? []).length >= 3 && c.length <= 20 && !/[A-Z]{4,}/.test(c));
+    const refsMensaje = extractQueryCandidates(sinCantidades(message)).filter((c) => (c.match(/\d/g) ?? []).length >= 3 && c.length <= 20 && pareceReferencia(c) && /^[A-Z0-9][A-Z0-9\-/.]*$/.test(c));
     const pideCompararMsg = pideComparar(message, refsMensaje.filter((c, i, a) => !a.some((o, j) => j !== i && o.length > c.length && o.includes(c))));
     let fichas = fichasParaPdf(r.output, r.tecnicas ?? [], pideCompararMsg);
     // Al comparar, una ficha por CADA pieza comparada (sacadas del mensaje y de
@@ -296,7 +302,7 @@ export async function POST(req: NextRequest) {
       resumen = textoComparativa(fichas, diferencias, true, r.products);
     }
     if (resumen) r.output = componerRespuesta(sinFichasNiDiferencias(r.output), resumen, r.notaFinal);
-    else if (r.products.length === 1 && /\*\*Ref:/.test(r.output) && !r.alternativa && !r.sinCoincidenciaExacta) {
+    else if (r.products.length === 1 && /\*\*Ref:/.test(r.output) && !r.alternativa && !r.sinCoincidenciaExacta && !r.primeraFraseFija) {
       // Un solo producto: la respuesta (stock, precio, si cubre la cantidad)
       // arriba del todo; la ficha completa debajo. Se quita la frase de
       // entrada del modelo si es solo una presentación sin datos.
@@ -304,6 +310,14 @@ export async function POST(req: NextRequest) {
       const parrafos = r.output.split(/\n{2,}/);
       if (parrafos.length > 1 && parrafos[0].length < 220 && !/\*\*Ref:|\d+\s*uds/.test(parrafos[0])) parrafos.shift();
       r.output = [lineaProductoUnico(p, cantidadPedida(message)), ...parrafos].join("\n\n");
+    }
+    // Dato concreto preguntado (peso, carga, velocidad, medidas): la primera
+    // frase lo da, con el valor de la ficha oficial, escrito en código (lib/dato.ts).
+    const dato = fraseDato(message, history);
+    if (dato) {
+      // El primer párrafo del modelo, si habla del mismo dato, se sustituye: dos cifras distintas en la misma respuesta no.
+      const primero = r.output.split(/\n{2,}/)[0] ?? "";
+      r.output = /\b(pesa|peso|carga|velocidad|rpm|medidas?|mide|di[aá]metro|ancho|gramos|kN)\b/i.test(primero) ? conPrimeraFrase(r.output, dato, true) : `${dato}\n\n${r.output}`;
     }
     fichas = fichas.map(conResumen);
     return { r, fichas, comparar, diferencias };
