@@ -103,8 +103,14 @@ export default function ChatWidget({
     }
   }, []);
 
+  // Carrito e inicio de sesión de la tienda donde está el chat (widget.js).
+  const [shopUrls, setShopUrls] = useState({ cart: CART_PAGE, login: LOGIN_URL });
   useEffect(() => {
     const handler = (event: MessageEvent) => {
+      if (event.data?.type === "esgas-shop-urls" && event.source === window.parent) {
+        const ok = (u: unknown) => typeof u === "string" && /^https?:\/\//.test(u);
+        if (ok(event.data.cart) && ok(event.data.login)) setShopUrls({ cart: event.data.cart, login: event.data.login });
+      }
       if (event.data?.type === "esgas-identity-token" && typeof event.data.token === "string") {
         setIdentityToken(event.data.token);
         setTokenChecked(true);
@@ -293,7 +299,7 @@ export default function ChatWidget({
   };
 
   const openCart = () => {
-    window.open(CART_PAGE, "_blank", "noopener,noreferrer");
+    window.open(shopUrls.cart, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -366,13 +372,13 @@ export default function ChatWidget({
                 </p>
               </div>
               <a
-                href={LOGIN_URL}
+                href={shopUrls.login}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-xl px-6 py-2.5 text-sm font-bold text-white transition hover:opacity-90"
                 style={{ backgroundColor: primaryColor }}
               >
-                Iniciar sesión en b2b.esgas.es →
+                Iniciar sesión en {new URL(shopUrls.login).host} →
               </a>
             </div>
           ) : (

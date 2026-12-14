@@ -89,6 +89,7 @@
     if (d.type === "esgas-ready") {
       chatListo = true;
       sendIdentityToken();
+      sendShopUrls();
       if (abrirPendiente) { abrirPendiente = false; abrirChat(); }
       return;
     }
@@ -167,6 +168,22 @@
   // crea el carrito si no existe, valida el stock y usa el token de la
   // propia sesión. addchat.php queda solo de respaldo.
   function ps() { return window.prestashop || null; }
+
+  // Carrito e inicio de sesión de ESTA tienda (la real o una copia local como
+  // http://localhost:8888/esgas-prod/): el chat los usa en el botón "Carrito" y
+  // en "Iniciar sesión" en vez de la dirección fija de la tienda real.
+  function sendShopUrls() {
+    if (!iframeEl || !iframeEl.contentWindow) return;
+    try {
+      var p = ps();
+      var login = (p && p.urls && p.urls.pages && p.urls.pages.authentication) || "/iniciar-sesion";
+      iframeEl.contentWindow.postMessage({
+        type: "esgas-shop-urls",
+        cart: new URL(cartPageUrl(), location.href).href,
+        login: new URL(login, location.href).href
+      }, ORIGIN);
+    } catch (e) { /* se quedan las de la tienda real */ }
+  }
 
   function cartPageUrl() {
     var p = ps();
