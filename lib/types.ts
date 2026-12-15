@@ -16,6 +16,8 @@ export interface Product {
   name: string;
   reference: string;
   price: number;
+  /** true = cliente sin sesión: el servidor no manda el precio y la tarjeta pide registrarse. */
+  precioOculto?: boolean;
   /** Precio base de catálogo antes del descuento B2B */
   originalPrice?: number;
   /** Fracción de descuento aplicada (0-1). Ej: 0.824 = 82.4% */
@@ -75,24 +77,8 @@ export interface ChatRequest {
    * Si está presente y es válido, el groupId se extrae de él (no del body).
    */
   identityToken?: string;
-  /** Fallback de groupId solo cuando HMAC_SECRET no está configurado (demo/dev). */
-  customerGroupId?: number;
-  /**
-   * id_customer leído directamente de window.prestashop.customer.id en la
-   * página real de Prestashop (sin firmar). Se usa solo si no hay
-   * identityToken válido: el backend resuelve su grupo real contra la
-   * Webservice API (fuente de verdad propia), nunca confía en un grupo
-   * que venga del cliente.
-   */
-  customerId?: number;
-  /**
-   * E-mail del cliente que publica la propia tienda (window.prestashop.customer),
-   * sin firmar: solo sirve para calcular el precio de su grupo mientras no esté
-   * instalado el módulo de identidad firmada.
-   */
-  customerEmail?: string;
-  /** "tienda" si el chat está embebido en b2b.esgas.es. */
-  origen?: "tienda" | "web";
+  /** "tienda" = embebido en b2b.esgas.es; "local" = en una copia de la tienda en localhost. */
+  origen?: "tienda" | "web" | "local";
   /** true → la respuesta llega por streaming (NDJSON). */
   stream?: boolean;
   /** Estado actual del carrito virtual del chatbot. */

@@ -63,11 +63,11 @@ function asegurarEsquema(): Promise<void> {
 
 export interface MensajeRegistro {
   sessionId: string;
-  origen: "tienda" | "web";
+  origen: "tienda" | "web" | "local";
   cliente?: string;
   pregunta: string;
   respuesta: string;
-  productos: { id: number; ref: string; nombre: string; precio: number; stock?: number }[];
+  productos: { id: number; ref: string; nombre: string; precio?: number; stock?: number }[];
   escalado: boolean;
   motivo?: string;
   sinRespuesta: boolean;

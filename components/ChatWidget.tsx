@@ -7,7 +7,7 @@ import type { DiferenciaPieza } from "@/lib/alternativa";
 import ChatBubble, { type ChatMessage } from "./ChatBubble";
 import RealisticRobot from "./RealisticRobot";
 import { CarritoChatProvider, MiniCarrito } from "./CarritoChat";
-import { configurarEventos, enTienda, enviarEvento, PS_BASE } from "@/lib/carritoTienda";
+import { configurarEventos, enTienda, enviarEvento, fijarTienda, origenChat, PS_BASE } from "@/lib/carritoTienda";
 
 export interface ChatWidgetProps {
   logoUrl?: string;
@@ -23,7 +23,7 @@ const WELCOME =
 
 const LOGIN_URL = "https://b2b.esgas.es/iniciar-sesion";
 const CART_PAGE = "https://b2b.esgas.es/carrito?action=show";
-
+const ORDER_PAGE = "https://b2b.esgas.es/pedido";
 
 const SUPPORT_PHONE = "968 676 983";
 const SUPPORT_EMAIL = "esgas@esgas.es";
@@ -55,6 +55,37 @@ function decodeTokenEmail(token: string): string | null {
   }
 }
 
+/** Segundos de vida que le quedan al token de la tienda (0 = caducado o ilegible). */
+function vidaDelToken(token: string): number {
+  try {
+    const { exp } = JSON.parse(atob(token.slice(0, token.lastIndexOf("."))));
+    return Math.max(0, Number(exp) - Date.now() / 1000) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * El token dura 2 horas. Con la página abierta más tiempo, el cliente dejaría
+ * de ver sus precios con la sesión iniciada: se le pide uno nuevo a la tienda
+ * (widget.js). null = en la tienda ya no hay sesión.
+ */
+function renovarToken(actual: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const fin = (t: string | null) => {
+      window.removeEventListener("message", oir);
+      clearTimeout(reloj);
+      resolve(t);
+    };
+    const oir = (e: MessageEvent) => {
+      if (e.source === window.parent && e.data?.type === "esgas-identity-token" && e.data.renovado) fin(e.data.token || null);
+    };
+    const reloj = setTimeout(() => fin(actual), 6000);
+    window.addEventListener("message", oir);
+    window.parent.postMessage({ type: "esgas-renovar-token" }, "*");
+  });
+}
+
 export default function ChatWidget({
   logoUrl,
   primaryColor = "#0066cc",
@@ -72,10 +103,6 @@ export default function ChatWidget({
   ]);
 
   const [identityToken, setIdentityToken] = useState<string | null>(null);
-  const [customerId, setCustomerId] = useState<number | null>(null);
-  // E-mail del cliente que publica la tienda (window.prestashop.customer), sin
-  // firmar: solo para calcular su precio mientras no esté el módulo firmado.
-  const [customerEmail, setCustomerEmail] = useState<string | null>(null);
   const [inStore, setInStore] = useState(false);
   const [tokenChecked, setTokenChecked] = useState(false);
   const [isInIframe, setIsInIframe] = useState(false);
@@ -87,7 +114,7 @@ export default function ChatWidget({
     const id = uid();
     setSessionId(id);
     configurarEventos(id, new URL(webhookUrl, window.location.href).origin);
-    setInStore(enTienda(PS_BASE));
+    setInStore(enTienda());
   }, [webhookUrl]);
 
   useEffect(() => {
@@ -104,24 +131,20 @@ export default function ChatWidget({
   }, []);
 
   // Carrito e inicio de sesión de la tienda donde está el chat (widget.js).
-  const [shopUrls, setShopUrls] = useState({ cart: CART_PAGE, login: LOGIN_URL });
+  const [shopUrls, setShopUrls] = useState({ cart: CART_PAGE, login: LOGIN_URL, order: ORDER_PAGE });
   useEffect(() => {
     const handler = (event: MessageEvent) => {
-      if (event.data?.type === "esgas-shop-urls" && event.source === window.parent) {
-        const ok = (u: unknown) => typeof u === "string" && /^https?:\/\//.test(u);
-        if (ok(event.data.cart) && ok(event.data.login)) setShopUrls({ cart: event.data.cart, login: event.data.login });
+      // Solo la página que contiene el chat (window.parent) puede hablarle.
+      if (event.source !== window.parent || window.parent === window) return;
+      if (event.data?.type === "esgas-shop-urls") {
+        const t = fijarTienda(event.origin, event.data);
+        if (t) {
+          setShopUrls({ cart: t.cart, login: t.login, order: t.order });
+          setInStore(true);
+        }
       }
       if (event.data?.type === "esgas-identity-token" && typeof event.data.token === "string") {
-        setIdentityToken(event.data.token);
-        setTokenChecked(true);
-      }
-      if (event.data?.type === "esgas-customer-id" && typeof event.data.id === "number") {
-        setCustomerId(event.data.id);
-        setTokenChecked(true);
-      }
-      if (event.data?.type === "esgas-customer" && event.origin === new URL(PS_BASE).origin) {
-        if (typeof event.data.email === "string" && event.data.email) setCustomerEmail(event.data.email);
-        if (typeof event.data.id === "number" && event.data.id > 0) setCustomerId(event.data.id);
+        setIdentityToken(event.data.token || null);
         setTokenChecked(true);
       }
     };
@@ -166,9 +189,9 @@ export default function ChatWidget({
     };
   }, []);
 
-  const isLocked   = requireAuth && isInIframe && tokenChecked && !identityToken && !customerId && !customerEmail;
-  const tokenEmail = identityToken ? decodeTokenEmail(identityToken) : customerEmail;
-  const isIdentified = Boolean(identityToken || customerId || customerEmail);
+  const isLocked   = requireAuth && isInIframe && tokenChecked && !identityToken;
+  const tokenEmail = identityToken ? decodeTokenEmail(identityToken) : null;
+  const isIdentified = Boolean(identityToken);
 
 
   const send = useCallback(async (overrideText?: string) => {
@@ -216,6 +239,8 @@ export default function ChatWidget({
       }));
 
     try {
+      let token = identityToken;
+      if (token && isInIframe && vidaDelToken(token) < 120) token = await renovarToken(token);
       const res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
@@ -224,10 +249,8 @@ export default function ChatWidget({
           sessionId,
           history,
           stream: true,
-          origen: inStore ? "tienda" : "web",
-          ...(identityToken ? { identityToken } : {}),
-          ...(!identityToken && customerEmail ? { customerEmail } : {}),
-          ...(!identityToken && customerId ? { customerId } : {}),
+          origen: origenChat(),
+          ...(token ? { identityToken: token } : {}),
         }),
       });
 
@@ -270,7 +293,7 @@ export default function ChatWidget({
     } finally {
       setLoading(false);
     }
-  }, [input, loading, isLocked, messages, sessionId, webhookUrl, identityToken, customerEmail, customerId, inStore]);
+  }, [input, loading, isLocked, messages, sessionId, webhookUrl, identityToken, isInIframe]);
 
   // Todo lo que ha salido en la conversación (sin repetir, lo último delante):
   // el "añadir varios" del último mensaje con productos ofrece todo, no solo
@@ -303,7 +326,7 @@ export default function ChatWidget({
   };
 
   return (
-    <CarritoChatProvider psBase={PS_BASE} identityToken={identityToken} activo={open}>
+    <CarritoChatProvider cartUrl={shopUrls.cart} orderUrl={shopUrls.order} identityToken={identityToken} activo={open}>
     <div className="fixed bottom-4 right-4 z-[2147483000] flex flex-col items-end font-sans">
       {open && (
         <div
@@ -332,7 +355,7 @@ export default function ChatWidget({
                   ? <span>Acceso restringido</span>
                   : tokenEmail
                     ? <span className="truncate">{tokenEmail}</span>
-                    : customerId
+                    : identityToken
                       ? <span>Cliente identificado</span>
                       : tokenChecked
                         ? <span>En línea</span>
@@ -394,9 +417,9 @@ export default function ChatWidget({
                     primaryColor={primaryColor}
                     psBase={PS_BASE}
                     identityToken={identityToken}
-                    customerId={customerId}
                     supportPhone={SUPPORT_PHONE}
                     supportEmail={SUPPORT_EMAIL}
+                    loginUrl={shopUrls.login}
                   />
                 ))}
 

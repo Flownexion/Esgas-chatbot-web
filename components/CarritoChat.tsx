@@ -30,12 +30,15 @@ export function useCarritoChat(): Estado | null {
 
 export function CarritoChatProvider({
   children,
-  psBase,
+  cartUrl: cartInicial,
+  orderUrl: orderInicial,
   identityToken,
   activo,
 }: {
   children: ReactNode;
-  psBase: string;
+  /** Carrito y pedido de la tienda donde está el chat. */
+  cartUrl: string;
+  orderUrl: string;
   identityToken?: string | null;
   /** El chat está abierto: es cuando merece la pena leer el carrito. */
   activo: boolean;
@@ -43,8 +46,12 @@ export function CarritoChatProvider({
   const [lineas, setLineas] = useState<LineaCarrito[]>([]);
   const [lineasTienda, setLineasTienda] = useState<LineaCarrito[] | null>(null);
   const [resumen, setResumen] = useState<ResumenTienda | undefined>();
-  const [cartUrl, setCartUrl] = useState(`${psBase}/carrito?action=show`);
-  const [orderUrl, setOrderUrl] = useState(`${psBase}/pedido`);
+  const [cartUrl, setCartUrl] = useState(cartInicial);
+  const [orderUrl, setOrderUrl] = useState(orderInicial);
+  useEffect(() => {
+    setCartUrl(cartInicial);
+    setOrderUrl(orderInicial);
+  }, [cartInicial, orderInicial]);
   const [ultimo, setUltimo] = useState<Estado["ultimo"]>(null);
   const token = useRef(identityToken);
   token.current = identityToken;

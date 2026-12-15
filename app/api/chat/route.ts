@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { runAgent, conPrimeraFrase, LIMITE_DURO_MS, type AgentResult, type EventoAgente } from "@/lib/agent";
 import { corsHeaders, preflight, getClientIp, isRateLimited } from "@/lib/http";
 import { verifyIdentityToken } from "@/lib/hmac";
-import { psGetCustomer, psGetCustomerById } from "@/lib/prestashop";
+import { psGetCustomer } from "@/lib/prestashop";
+import { filtroEnDirecto, productoSinPrecio, respuestaSinSesion, sinPreciosNiCompra } from "@/lib/sinSesion";
 import { isPromptExtractionAttempt, IDENTITY_DEFLECTION } from "@/lib/guardrails";
 import { fichaDesdeKb, fichasParaPdf, pideComparar, sinFichasNiDiferencias, type FichaTecnica } from "@/lib/ficha";
 import { piezaDeNombre, piezasAComparar, fichasDeComparativa } from "@/lib/comparar";
@@ -39,34 +40,21 @@ async function clienteCacheado(clave: string, buscar: () => Promise<PSCustomer |
 }
 
 /**
- * Quién es el cliente, para aplicar SU descuento. Por orden de confianza:
- *  1. Token firmado por el módulo nexionchat de la tienda (HMAC): seguro.
- *  2. Mientras el módulo no esté instalado: el e-mail (o id) del cliente que
- *     la propia tienda publica en window.prestashop.customer, leído por
- *     widget.js. Va sin firmar, así que SOLO sirve para calcular el precio de
- *     su grupo: nunca da acceso a carritos ni a tokens de nadie. Con
- *     IDENTIDAD_FIRMADA_OBLIGATORIA=1 (cuando el módulo esté puesto) se ignora.
- *  3. Fuera de la tienda (web de pruebas): la cuenta de pruebas.
+ * Quién es el cliente, para aplicar SU descuento. Solo cuenta el token firmado
+ * por el módulo nexionchat de la tienda (HMAC), que únicamente existe con la
+ * sesión iniciada. Sin él no hay precios ni compra (petición de ESGAS,
+ * 15-12-2026). Antes valía también el e-mail sin firmar: cualquiera podía ver
+ * los precios de otra cuenta escribiendo su e-mail en la petición.
+ * La cuenta de pruebas solo existe en el ordenador de desarrollo (next dev).
  */
-async function resolverCliente(body: ChatRequest, origen: "tienda" | "web") {
+async function resolverCliente(body: ChatRequest, origen: "tienda" | "web" | "local") {
   const claims = verifyIdentityToken(body?.identityToken ?? "");
   if (claims) return { customerId: claims.id_customer, groupId: claims.id_group, email: claims.email, firmado: true };
 
-  if (process.env.IDENTIDAD_FIRMADA_OBLIGATORIA !== "1") {
-    const email = typeof body?.customerEmail === "string" ? body.customerEmail.trim().toLowerCase() : "";
-    const rawId = typeof body?.customerId === "number" && body.customerId > 0 ? body.customerId : 0;
-    let c: PSCustomer | null = null;
-    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) c = await clienteCacheado(`e:${email}`, () => psGetCustomer(email));
-    else if (rawId) c = await clienteCacheado(`i:${rawId}`, () => psGetCustomerById(rawId));
-    if (c) return { customerId: c.id, groupId: c.groupId, email: c.email, firmado: false };
-  }
-
-  // La cuenta de pruebas solo fuera de la tienda: dentro, un cliente sin
-  // identificar ve el precio de tarifa, nunca el descuento de otra cuenta.
-  if (origen === "web" && process.env.TEST_CUSTOMER_EMAIL?.trim()) {
+  if (process.env.NODE_ENV === "development" && origen === "web" && process.env.TEST_CUSTOMER_EMAIL?.trim()) {
     const email = process.env.TEST_CUSTOMER_EMAIL.trim();
     const c = await clienteCacheado(`e:${email}`, () => psGetCustomer(email));
-    if (c) return { customerId: c.id, groupId: c.groupId, email: undefined, firmado: false };
+    if (c) return { customerId: c.id, groupId: c.groupId, email: undefined, firmado: true };
   }
   return { customerId: undefined, groupId: undefined, email: undefined, firmado: false };
 }
@@ -104,7 +92,7 @@ export async function POST(req: NextRequest) {
     );
   }
   const sessionId = typeof body?.sessionId === "string" && body.sessionId ? body.sessionId : "sin-sesion";
-  const origen: "tienda" | "web" = body?.origen === "tienda" ? "tienda" : "web";
+  const origen = body?.origen === "tienda" || body?.origen === "local" ? body.origen : "web";
   const quiereStream = body?.stream === true;
 
   // Defensa en profundidad: intercepta los intentos más obvios de extraer
@@ -125,8 +113,9 @@ export async function POST(req: NextRequest) {
     : [];
 
   // "Gracias" / "adiós": respuesta corta, sin repetir fichas (ver lib/guardrails.ts).
-  const cortesia = respuestaDeCortesia(message, history.some((m) => m.role === "assistant"));
-  if (cortesia) {
+  const cortesiaBase = respuestaDeCortesia(message, history.some((m) => m.role === "assistant"));
+  if (cortesiaBase) {
+    const cortesia = verifyIdentityToken(body?.identityToken ?? "") ? cortesiaBase : sinPreciosNiCompra(cortesiaBase) || cortesiaBase;
     if (!sessionId.startsWith("prueba-"))
       await registrarMensaje({ sessionId, origen, pregunta: message, respuesta: cortesia, productos: [], escalado: false, sinRespuesta: false, ms: Date.now() - inicio, modelo: "cortesia" });
     return NextResponse.json({ output: cortesia, products: [] }, { headers });
@@ -137,13 +126,25 @@ export async function POST(req: NextRequest) {
     : undefined;
 
   const cliente = await resolverCliente(body, origen);
+  // Sin sesión iniciada en la tienda: ni precios ni compra (lib/sinSesion.ts).
+  const sinSesion = !cliente.firmado;
 
   // Límite DURO: esta ruta SIEMPRE tiene que contestar. Si la conversación se
   // pasara de tiempo, sería Vercel quien cortase (maxDuration = 60 s) con su
   // propia página de error, y el cliente se quedaría sin respuesta y sin
   // contacto. runAgent tiene además su propio presupuesto interno (más corto)
   // para cerrar bien la respuesta; esto es solo la red de seguridad final.
-  const responder = async (onEvento?: (e: EventoAgente) => void) => {
+  const responder = async (alCliente?: (e: EventoAgente) => void) => {
+    // Sin sesión, el texto en directo también sale ya limpio de precios.
+    const filtro = sinSesion && alCliente ? filtroEnDirecto((texto) => alCliente({ tipo: "texto", texto })) : null;
+    const onEvento: typeof alCliente =
+      filtro && alCliente
+        ? (e) => {
+            if (e.tipo === "texto") return filtro.texto(e.texto);
+            if (e.tipo === "reinicio") filtro.reiniciar();
+            alCliente(e);
+          }
+        : alCliente;
     let temporizador: ReturnType<typeof setTimeout> | undefined;
     let cortado = false;
     const porTiempo = new Promise<AgentResult>((resolve) => {
@@ -173,7 +174,7 @@ export async function POST(req: NextRequest) {
         return b ? { ld: b.longitud_primitiva_Ld_mm, li: b.longitud_interior_Li_mm } : null;
       });
       if (correaMal) return Promise.resolve({ output: correaMal, products: [] });
-      return runAgent(msg, history, cart, cliente.groupId, cliente.customerId, ev);
+      return runAgent(msg, history, cart, cliente.groupId, cliente.customerId, ev, sinSesion);
     };
     const trabajo: Promise<Array<{ msg: string; r: AgentResult }>> = lineasPedido
       ? Promise.all(
@@ -185,6 +186,7 @@ export async function POST(req: NextRequest) {
     const partes = await Promise.race([trabajo, porTiempo.then((r) => [{ msg: message, r }])]).finally(() => {
       if (temporizador) clearTimeout(temporizador);
     });
+    if (sinSesion) for (const { r } of partes) r.products = r.products.map(productoSinPrecio);
     const procesadas = partes.map(({ msg, r }) => postProcesar(msg, r));
     const unaSola = procesadas.length === 1;
     const r: AgentResult = unaSola
@@ -210,6 +212,9 @@ export async function POST(req: NextRequest) {
     if (/no puedo compartir información interna/i.test(r.output) && !/\b(ia|i\.a\.|modelo|instrucci|prompt|programad|configurad|herramient|sistema|openai|gpt|chatgpt|claude|llm|inteligencia artificial|quien te|qui[eé]n eres|c[oó]mo funcionas|eres un bot|eres una m[aá]quina|eres humano|robot)/i.test(message))
       r.output = "¿En qué producto o duda técnica te puedo ayudar? Dime la referencia, las medidas o lo que necesites y te respondo al momento.";
 
+    // Última barrera, sobre la respuesta ya montada entera.
+    if (sinSesion) r.output = respuestaSinSesion(r.output, message);
+
     // Varias líneas: cada ficha en su PDF; una comparativa entre piezas de
     // líneas distintas (un rodamiento frente a una correa) no tiene sentido.
     const fichas = unaSola ? procesadas[0].fichas : procesadas.flatMap((p) => p.fichas);
@@ -228,7 +233,7 @@ export async function POST(req: NextRequest) {
       cliente: cliente.email,
       pregunta: message,
       respuesta: r.output,
-      productos: r.products.map((p) => ({ id: p.id, ref: p.reference, nombre: p.name, precio: p.price, stock: p.stock })),
+      productos: r.products.map((p) => ({ id: p.id, ref: p.reference, nombre: p.name, ...(p.precioOculto ? {} : { precio: p.price }), stock: p.stock })),
       escalado: !!r.needsHuman,
       motivo: r.motivo,
       sinRespuesta,

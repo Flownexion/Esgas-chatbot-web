@@ -51,31 +51,33 @@
   var COLLAPSED_H = "116px";
   var EXPANDED_W  = "412px";
   var EXPANDED_H  = "640px";
-  var tokenSent   = false;
 
   // Identidad del cliente, para que el chat le aplique SU descuento:
   //  1. Con el módulo nexionchat instalado, la tienda firma un token
   //     (window.ESGASChatConfig.identityToken) que el backend verifica.
-  //  2. Sin módulo, el e-mail que el propio tema publica en
-  //     window.prestashop.customer (este tema no publica el id). Va sin firmar
-  //     y el backend solo lo usa para calcular el precio de su grupo.
+  //  2. Sin token (sin sesión iniciada) el chat no enseña precios ni compra.
   function sendIdentityToken() {
     if (!iframeEl || !iframeEl.contentWindow) return;
     try {
       if (cfg.identityToken) {
         iframeEl.contentWindow.postMessage({ type: "esgas-identity-token", token: String(cfg.identityToken) }, ORIGIN);
-        tokenSent = true;
-        return;
-      }
-      var c = window.prestashop && window.prestashop.customer;
-      if (c && c.is_logged && (c.email || c.id)) {
-        iframeEl.contentWindow.postMessage(
-          { type: "esgas-customer", email: c.email ? String(c.email) : "", id: c.id ? Number(c.id) : 0 },
-          ORIGIN
-        );
-        tokenSent = true;
       }
     } catch (e) { /* modo anónimo si no está disponible */ }
+  }
+
+  // El token firmado dura 2 h. Si la página lleva más tiempo abierta, se lee
+  // uno nuevo de la portada de la tienda (el módulo lo pone en todas las
+  // páginas). Si ya no hay sesión iniciada, se manda vacío: sin precios.
+  function renovarToken() {
+    fetch(baseTienda(), { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("http"); return r.text(); })
+      .then(function (html) {
+        var m = /window\.ESGASChatConfig\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/.exec(html);
+        if (!m) return;
+        cfg.identityToken = JSON.parse(m[1]).identityToken || "";
+        reply({ type: "esgas-identity-token", token: String(cfg.identityToken), renovado: true });
+      })
+      .catch(function () { /* el chat sigue con el que tenía */ });
   }
 
   // Listener global de mensajes del iframe
@@ -93,6 +95,8 @@
       if (abrirPendiente) { abrirPendiente = false; abrirChat(); }
       return;
     }
+
+    if (d.type === "esgas-renovar-token") { renovarToken(); return; }
 
     // Redimensionar iframe cuando el chat se abre/cierra
     if (d.type === "esgas-chat") {
@@ -169,31 +173,53 @@
   // propia sesión. addchat.php queda solo de respaldo.
   function ps() { return window.prestashop || null; }
 
+  // Raíz de ESTA tienda, con su carpeta si la tiene: "https://b2b.esgas.es/" o
+  // "http://localhost:8888/esgas-prod/".
+  function baseTienda() {
+    var p = ps();
+    return enEstaTienda((p && p.urls && p.urls.base_url) || "/").replace(/\/?$/, "/");
+  }
+
+  // Dirección completa de una página de la tienda. Mismo protocolo y puerto que
+  // la página abierta: si no, el navegador no mandaría la sesión del cliente.
+  function enEstaTienda(u) {
+    var d = new URL(u, location.href);
+    return d.hostname === location.hostname ? location.origin + d.pathname + d.search : d.href;
+  }
+
+  function pagina(nombre, respaldo) {
+    var p = ps();
+    var u = p && p.urls && p.urls.pages && p.urls.pages[nombre];
+    return u ? enEstaTienda(u) : baseTienda() + respaldo;
+  }
+
   // Carrito e inicio de sesión de ESTA tienda (la real o una copia local como
   // http://localhost:8888/esgas-prod/): el chat los usa en el botón "Carrito" y
   // en "Iniciar sesión" en vez de la dirección fija de la tienda real.
   function sendShopUrls() {
     if (!iframeEl || !iframeEl.contentWindow) return;
     try {
-      var p = ps();
-      var login = (p && p.urls && p.urls.pages && p.urls.pages.authentication) || "/iniciar-sesion";
       iframeEl.contentWindow.postMessage({
         type: "esgas-shop-urls",
-        cart: new URL(cartPageUrl(), location.href).href,
-        login: new URL(login, location.href).href
+        base: baseTienda(),
+        cart: cartPageUrl(),
+        order: orderPageUrl(),
+        login: loginUrl(location.href)
       }, ORIGIN);
     } catch (e) { /* se quedan las de la tienda real */ }
   }
 
   function cartPageUrl() {
-    var p = ps();
-    var base = (p && p.urls && p.urls.pages && p.urls.pages.cart) || "/carrito";
+    var base = pagina("cart", "carrito");
     return base + (base.indexOf("?") === -1 ? "?" : "&") + "action=show";
   }
 
-  function orderPageUrl() {
-    var p = ps();
-    return (p && p.urls && p.urls.pages && p.urls.pages.order) || "/pedido";
+  function orderPageUrl() { return pagina("order", "pedido"); }
+
+  // Iniciar sesión y volver a la misma página.
+  function loginUrl(volver) {
+    var login = pagina("authentication", "iniciar-sesion");
+    return login + (login.indexOf("?") === -1 ? "?" : "&") + "back=" + encodeURIComponent(volver);
   }
 
   // Resumen del carrito tal cual lo devuelve PrestaShop 1.7 al añadir
@@ -229,7 +255,7 @@
       "&id_customization=0" +
       "&qty="                  + encodeURIComponent(qty) +
       "&add=1&action=update&ajax=1";
-    var url = (p.urls && p.urls.pages && p.urls.pages.cart) || "/carrito";
+    var url = pagina("cart", "carrito");
 
     return fetch(url, {
       method: "POST",
@@ -260,7 +286,7 @@
 
   function addViaAddchat(item, qty) {
     var addUrl =
-      "/addchat.php" +
+      baseTienda() + "addchat.php" +
       "?id_product="           + encodeURIComponent(item.id_product) +
       "&id_product_attribute=" + encodeURIComponent(item.id_product_attribute || 0) +
       "&qty="                  + encodeURIComponent(qty);
@@ -305,11 +331,7 @@
     var item = { id_product: m[1], id_product_attribute: m[2], qty: m[3] };
     addToCart(item).then(function (res) {
       if (res.ok) window.location.replace(cartPageUrl());
-      else if (!isLogged()) {
-        var p = ps();
-        var login = (p && p.urls && p.urls.pages && p.urls.pages.authentication) || "/iniciar-sesion";
-        window.location.href = login + (login.indexOf("?") === -1 ? "?" : "&") + "back=" + encodeURIComponent(original);
-      }
+      else if (!isLogged()) window.location.href = loginUrl(original);
     });
   }
 

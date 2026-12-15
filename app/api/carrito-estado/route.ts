@@ -30,9 +30,9 @@ export async function POST(req: NextRequest) {
   const claims = verifyIdentityToken(typeof body?.identityToken === "string" ? body.identityToken : "");
   let customerId = claims?.id_customer;
   let groupId = claims?.id_group;
-  // La cuenta de pruebas solo en la web del chat: dentro de la tienda, un
-  // cliente sin token firmado vería el carrito de esa cuenta como si fuera suyo.
-  if (!customerId && body?.origen === "web" && process.env.TEST_CUSTOMER_EMAIL?.trim()) {
+  // La cuenta de pruebas solo en el ordenador de desarrollo: en producción,
+  // quien no tiene token firmado no ve ningún carrito ni ningún precio.
+  if (!customerId && process.env.NODE_ENV === "development" && body?.origen === "web" && process.env.TEST_CUSTOMER_EMAIL?.trim()) {
     const c = await psGetCustomer(process.env.TEST_CUSTOMER_EMAIL.trim());
     customerId = c?.id;
     groupId = c?.groupId;

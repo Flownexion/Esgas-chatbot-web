@@ -7,21 +7,66 @@
 // Configurable solo para probar en local con una tienda simulada.
 export const PS_BASE = process.env.NEXT_PUBLIC_PS_BASE || "https://b2b.esgas.es";
 
-/** ¿El chat está embebido en la propia tienda (mismo cliente, misma sesión)? */
-export function enTienda(psBase = PS_BASE): boolean {
-  if (typeof window === "undefined") return false;
+/** Direcciones de la tienda donde está puesto el chat, que manda widget.js. */
+export interface TiendaAnfitriona {
+  /** Raíz de la tienda, con su carpeta: "http://localhost:8888/esgas-prod/". */
+  base: string;
+  cart: string;
+  order: string;
+  login: string;
+}
+let anfitriona: TiendaAnfitriona | null = null;
+
+const esLocal = (origen: string) => /^https?:\/\/localhost(:\d+)?$/.test(origen);
+
+/** Guarda las direcciones si vienen de una tienda admitida (la real o una copia en localhost). */
+export function fijarTienda(origen: string, d: Record<string, unknown>): TiendaAnfitriona | null {
+  if (origen !== new URL(PS_BASE).origin && !esLocal(origen)) return null;
+  const u = (v: unknown, respaldo: string) => (typeof v === "string" && /^https?:\/\//.test(v) ? v : respaldo);
+  const base = u(d.base, `${origen}/`).replace(/\/?$/, "/");
+  anfitriona = { base, cart: u(d.cart, `${base}carrito?action=show`), order: u(d.order, `${base}pedido`), login: u(d.login, `${base}iniciar-sesion`) };
+  return anfitriona;
+}
+
+/**
+ * Origen de la tienda en la que está embebido el chat: la real o una copia
+ * local para pruebas (http://localhost:8888/esgas-prod/). null = fuera de una
+ * tienda. Hasta el 15-12-2026 solo valía b2b.esgas.es: en la copia local el
+ * carrito se iba a la tienda real.
+ */
+export function origenTienda(): string | null {
+  if (typeof window === "undefined") return null;
   try {
-    if (window.top === window.self) return false;
+    if (window.top === window.self) return null;
   } catch {
     /* iframe de otro origen: seguimos comprobando */
   }
   try {
-    const shop = new URL(psBase).origin;
     const anc = (window.location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
-    if (anc && anc.length) return anc[0] === shop;
-    return !!document.referrer && new URL(document.referrer).origin === shop;
+    const padre = anc && anc.length ? anc[0] : anfitriona ? new URL(anfitriona.base).origin : document.referrer ? new URL(document.referrer).origin : "";
+    return padre === new URL(PS_BASE).origin || esLocal(padre) ? padre : null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** ¿El chat está embebido en la propia tienda (mismo cliente, misma sesión)? */
+export const enTienda = (): boolean => origenTienda() !== null;
+
+/** Para el servidor y el panel: la tienda real, una copia local o la web del chat. */
+export function origenChat(): "tienda" | "web" | "local" {
+  const o = origenTienda();
+  return !o ? "web" : o === new URL(PS_BASE).origin ? "tienda" : "local";
+}
+
+/** La ficha de un producto, en la tienda donde está el chat (la copia local abre la suya). */
+export function enlaceEnTienda(link: string): string {
+  try {
+    const u = new URL(link);
+    if (!anfitriona || u.origin !== new URL(PS_BASE).origin) return link;
+    return new URL(u.pathname.replace(/^\//, "") + u.search, anfitriona.base).href;
+  } catch {
+    return link;
   }
 }
 
@@ -61,8 +106,8 @@ export interface ResultadoCarrito {
  */
 export function anadirEnTienda(lineas: LineaCarrito[], psBase = PS_BASE): Promise<ResultadoCarrito> {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const cartUrl = `${psBase}/carrito?action=show`;
-  const orderUrl = `${psBase}/pedido`;
+  const cartUrl = anfitriona?.cart ?? `${psBase}/carrito?action=show`;
+  const orderUrl = anfitriona?.order ?? `${psBase}/pedido`;
   return new Promise((resolve) => {
     let hecho = false;
     const terminar = (r: ResultadoCarrito) => {
@@ -74,6 +119,7 @@ export function anadirEnTienda(lineas: LineaCarrito[], psBase = PS_BASE): Promis
     };
     function alRecibir(ev: MessageEvent) {
       const d = ev.data || {};
+      if (ev.source !== window.parent) return;
       if (d.type !== "esgas-cart-result" || d.requestId !== requestId) return;
       // Respuesta por línea (widget.js nuevo) o una sola (widget.js antiguo).
       const resultados: { ok: boolean; error?: string | null }[] = Array.isArray(d.results)
@@ -112,7 +158,7 @@ export function anadirEnTienda(lineas: LineaCarrito[], psBase = PS_BASE): Promis
           name: l.name,
         })),
       },
-      new URL(psBase).origin
+      origenTienda() ?? new URL(psBase).origin
     );
   });
 }
@@ -202,7 +248,7 @@ async function unidadesEnCarrito(l: LineaCarrito, identityToken?: string | null)
     const r = await fetch("/api/carrito-estado", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id_product: l.id_product, id_product_attribute: l.id_product_attribute ?? 0, ...(identityToken ? { identityToken } : {}), origen: enTienda() ? "tienda" : "web" }),
+      body: JSON.stringify({ id_product: l.id_product, id_product_attribute: l.id_product_attribute ?? 0, ...(identityToken ? { identityToken } : {}), origen: origenChat() }),
     });
     const d = await r.json();
     return typeof d?.qty === "number" ? d.qty : null;
@@ -266,11 +312,13 @@ export async function anadirConVentana(
 
 /** Lo que hay ahora en el carrito de la tienda (null = no se puede leer desde aquí). */
 export async function leerCarritoTienda(identityToken?: string | null): Promise<LineaCarrito[] | null> {
+  // En una copia local, el servidor leería el carrito de la tienda REAL: no es ese.
+  if (!identityToken || origenChat() === "local") return null;
   try {
     const r = await fetch("/api/carrito-estado", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accion: "resumen", ...(identityToken ? { identityToken } : {}), origen: enTienda() ? "tienda" : "web" }),
+      body: JSON.stringify({ accion: "resumen", ...(identityToken ? { identityToken } : {}), origen: origenChat() }),
     });
     const d = await r.json();
     return Array.isArray(d?.lineas) ? (d.lineas as LineaCarrito[]) : null;

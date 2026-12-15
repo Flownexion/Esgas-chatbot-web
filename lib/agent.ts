@@ -79,6 +79,7 @@ import { consultaDeMedida } from "./cercanos";
 import { limpiarCierreVacio } from "./guardrails";
 import { busquedaDeFamilia, rpmDelMensaje, variantesMasRapidas, asegurarRespuestaIva } from "./familias";
 import { completar, completarEnStreaming } from "./llm";
+import { datosSinPrecios, REGLA_SIN_SESION } from "./sinSesion";
 
 // Bajada de 0.2 a 0 tras detectar en pruebas reales que, con la misma
 // pregunta exacta del cliente y el mismo dato ya verificado en el
@@ -1577,7 +1578,9 @@ export async function runAgent(
   cart?: CartItem[],
   customerGroupId?: number,
   customerId?: number,
-  onEvento?: (e: EventoAgente) => void
+  onEvento?: (e: EventoAgente) => void,
+  /** Sin sesión iniciada en la tienda: el modelo no recibe ningún precio (lib/sinSesion.ts). */
+  sinSesion = false
 ): Promise<AgentResult> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
@@ -3144,7 +3147,15 @@ export async function runAgent(
   };
   const ronda = async (conHerramientas: boolean): Promise<ChatCompletionMessage> => {
     const body = {
-      messages,
+      messages: sinSesion
+        ? [
+            messages[0], // las instrucciones fijas, intactas (y en la caché de OpenAI)
+            ...messages.slice(1).map((m) =>
+              typeof m.content === "string" && m.role !== "user" ? ({ ...m, content: datosSinPrecios(m.content) } as ChatCompletionMessageParam) : m
+            ),
+            { role: "system", content: REGLA_SIN_SESION } as ChatCompletionMessageParam,
+          ]
+        : messages,
       ...(conHerramientas ? { tools, tool_choice: "auto" as const, parallel_tool_calls: true } : {}),
     };
     const limites = { maxTokens: MAX_TOKENS, temperature: TEMPERATURE };

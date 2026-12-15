@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Product } from "@/lib/types";
-import { abrirVentanaCarrito, anadirConVentana, anadirEnTienda, enTienda, enviarEvento } from "@/lib/carritoTienda";
+import { abrirVentanaCarrito, anadirConVentana, anadirEnTienda, enlaceEnTienda, enTienda, enviarEvento } from "@/lib/carritoTienda";
 import { useCarritoChat } from "./CarritoChat";
 
 /** 2955.5 → "2.955,50": precios en formato español (13-12-2026: salía "7.62 €"). */
@@ -18,8 +18,9 @@ interface ProductCardProps {
   customerId?: number | null;
   supportPhone?: string;
   supportEmail?: string;
+  /** Inicio de sesión de la tienda donde está el chat. */
+  loginUrl?: string;
 }
-
 
 export default function ProductCard({
   product,
@@ -28,7 +29,11 @@ export default function ProductCard({
   supportPhone = "968 676 983",
   supportEmail = "esgas@esgas.es",
   identityToken,
+  loginUrl = "https://b2b.esgas.es/iniciar-sesion",
 }: ProductCardProps) {
+  // Sin sesión iniciada el servidor no manda el precio: la tarjeta enseña la
+  // pieza y el stock, y en lugar de la compra, el aviso (ESGAS, 15-12-2026).
+  const sinSesion = !!product.precioOculto;
   // Enlaces de contacto pulsables para los avisos de "sin stock en la página":
   // el cliente llama o escribe con un solo toque.
   const contactLinks = (
@@ -95,7 +100,7 @@ export default function ProductCard({
   // añadir NATIVO de PrestaShop (el mismo que el botón de la ficha): crea el
   // carrito si no existe, comprueba el stock y actualiza la cabecera. Y el
   // carrito solo se ofrece cuando la tienda ha confirmado que lo añadió.
-  const inStore = enTienda(psBase);
+  const inStore = enTienda();
   const carrito = useCarritoChat();
 
   // addchat.php en la raíz de la tienda: añade al carrito de la sesión y, con
@@ -231,7 +236,7 @@ export default function ProductCard({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-0.5">
+        {!sinSesion && <div className="flex shrink-0 flex-col items-end gap-0.5">
           {sinPrecio ? (
             <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-600">Precio a consultar</span>
           ) : hasDiscount && product.originalPrice != null ? (
@@ -261,7 +266,7 @@ export default function ProductCard({
           )}
           {/* Los grupos de cliente de la tienda muestran precios sin IVA. */}
           {!sinPrecio && <span className="text-[10px] text-gray-400">sin IVA</span>}
-        </div>
+        </div>}
       </div>
 
       {/* Stock */}
@@ -284,11 +289,21 @@ export default function ProductCard({
         </div>
       )}
 
+      {sinSesion && (
+        <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+          Para ver el precio y acceder al proceso de compra debes{" "}
+          <a href={loginUrl} target={inStore ? "_top" : "_blank"} rel="noopener" className="font-bold underline underline-offset-2">
+            estar registrado
+          </a>{" "}
+          en nuestra plataforma.
+        </p>
+      )}
+
       {/* Sin stock: el B2B nunca tramita este producto ahora mismo (regla de
           negocio, no un fallo). Se sustituye el selector de cantidad y el
           botón de añadir por el aviso de pedido ordinario, coherente con el
           mensaje que ya da el chat. */}
-      {outOfStockForB2B && (
+      {!sinSesion && outOfStockForB2B && (
         <p className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
           {sinPrecio
             ? <>Precio no disponible en la página. Para pedirlo, contacta por {contactLinks} y te lo gestionan al momento.</>
@@ -349,7 +364,7 @@ export default function ProductCard({
 
       <div className={outOfStockForB2B ? "mt-1.5" : "mt-2.5 flex items-center gap-2"}>
         <a
-          href={product.link}
+          href={enlaceEnTienda(product.link)}
           target="_blank"
           rel="noopener noreferrer"
           className="flex-shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:bg-gray-50"

@@ -38,6 +38,8 @@ interface ChatBubbleProps {
   customerId?: number | null;
   supportPhone?: string;
   supportEmail?: string;
+  /** Inicio de sesión de la tienda donde está el chat. */
+  loginUrl?: string;
   /** Pregunta del cliente a la que responde este mensaje (para la valoración). */
   pregunta?: string;
   /** E-mail del cliente identificado, para no pedírselo al dejar sus datos. */
@@ -87,6 +89,7 @@ export default function ChatBubble({
   customerId,
   supportPhone,
   supportEmail,
+  loginUrl,
   pregunta,
   clienteEmail,
   productosConversacion,
@@ -182,6 +185,7 @@ export default function ChatBubble({
                 customerId={customerId}
                 supportPhone={supportPhone}
                 supportEmail={supportEmail}
+                loginUrl={loginUrl}
               />
             ))}
           </div>
@@ -337,7 +341,7 @@ function AnadirVarios({
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [dentro, setDentro] = useState(false);
-  useEffect(() => setDentro(enTienda(psBase)), [psBase]);
+  useEffect(() => setDentro(enTienda()), []);
   if (comprables.length < 2) return null;
 
   const max = (p: Product) => (p.stock !== undefined ? Math.max(1, p.stock) : 999);

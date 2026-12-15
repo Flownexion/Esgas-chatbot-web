@@ -408,7 +408,7 @@ async function VistaConversacion({ id, dias }: { id: string; dias: number }) {
               <h1 className="text-base font-bold text-gray-900">Conversación del {fecha(primero.ts)}</h1>
               <p className="mt-0.5 text-sm text-gray-600">
                 {primero.cliente ? `Cliente: ${primero.cliente}` : "Cliente sin identificar"} ·{" "}
-                {primero.origen === "tienda" ? "desde la tienda b2b.esgas.es" : "desde la web del chat"} · {mensajes.length} pregunta
+                {primero.origen === "tienda" ? "desde la tienda b2b.esgas.es" : primero.origen === "local" ? "desde una copia local de la tienda (pruebas)" : "desde la web del chat"} · {mensajes.length} pregunta
                 {mensajes.length === 1 ? "" : "s"}
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
