@@ -364,13 +364,16 @@ export default function ChatWidget({
               </div>
             </div>
 
-            <button
-              onClick={openCart}
-              title="Ver carrito"
-              className="flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-1 text-xs font-semibold transition hover:bg-white/30 active:scale-95"
-            >
-              🛒 Carrito
-            </button>
+            {/* Sin sesión iniciada no hay acceso al carrito (ESGAS, 15-12-2026). */}
+            {isIdentified && (
+              <button
+                onClick={openCart}
+                title="Ver carrito"
+                className="flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-1 text-xs font-semibold transition hover:bg-white/30 active:scale-95"
+              >
+                🛒 Carrito
+              </button>
+            )}
 
             <button
               onClick={() => setOpen(false)}
@@ -383,7 +386,7 @@ export default function ChatWidget({
             </button>
           </div>
 
-          {!isLocked && <MiniCarrito primaryColor={primaryColor} enLaTienda={inStore} cliente={tokenEmail} />}
+          {!isLocked && isIdentified && <MiniCarrito primaryColor={primaryColor} enLaTienda={inStore} cliente={tokenEmail} />}
 
           {isLocked ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 text-center">
