@@ -1239,10 +1239,19 @@ async function runTool(
     // Mismo criterio que en la búsqueda automática: fuera lo que no es de la
     // familia, y la referencia exacta y las variantes CON stock delante, que
     // son las que se llevan las tarjetas.
-    const products = ordenarParaTarjetas(
+    let products = ordenarParaTarjetas(
       query,
       filtrarFueraDeFamilia(query, await searchProducts(query, groupId, idCustomer))
     );
+    // La tienda busca el texto tal cual: "6205 LLU" solo trae el NTN 6205 LLU
+    // CM/5K, y el aviso de abajo decía "la exacta no está" con 1.590 uds del TL
+    // 6205 2RS, que es la misma pieza (visto el 15-12-2026). Si no hay exacta
+    // con stock, se mira en el índice con las otras nomenclaturas (2RS = EE = LLU).
+    if (partirReferencia(query).sufijos.length && !analizarVariantes(query, products).exactas.some((v) => (v.stock ?? 0) > 0)) {
+      const misma = await productoComprableIndice(query, groupId, idCustomer).catch(() => undefined);
+      if (misma && (misma.stock ?? 0) > 0 && analizarVariantes(query, [misma]).exactas.length)
+        products = [misma, ...products.filter((p) => p.id !== misma.id)];
+    }
     for (const p of products.slice(0, 3)) {
       if (!collected.some((c) => c.id === p.id)) collected.push(p);
     }
@@ -1884,6 +1893,8 @@ export async function runAgent(
   // "no está disponible": la búsqueda va con la primera pieza ya separada.
   const piezasComparadas = pideComparar(message) ? piezasAComparar(message, history) : [];
   let tarjetasFijas: Product[] = [];
+  // La pieza pedida, con unidades en la página aunque se llame de otra forma (ver cerrar).
+  let comprable: Product | undefined;
   let alternativa: AlternativaOfrecida | null = null;
   // Primera frase escrita en código (medidas sin coincidencia exacta, equivalente de otra marca…): ver conPrimeraFrase.
   let fraseMedidas: string | null = null;
@@ -1978,6 +1989,7 @@ export async function runAgent(
       // nada más: pidió un 6201 2RS, no también el 6201 2RS INOX.
       const analisisPedida = analizarVariantes(refDetectada, encontrados);
       const exactasConStock = analisisPedida.exactas.filter((v) => (v.stock ?? 0) > 0).map((v) => v.producto);
+      if (piezasComparadas.length < 2) comprable = exactasConStock[0];
       // Pide más de lo que hay de la exacta: se buscan también las de la MISMA
       // protección (otra nomenclatura, o con C3) que tengan unidades. Visto el
       // 26-10-2026: 300 uds del 6204 2RS → solo el TL con 1 ud, con el SNR
@@ -3040,13 +3052,17 @@ export async function runAgent(
       ]);
       for (const p of encontrados) if (p && !collected.some((c) => c.id === p.id)) collected.push(p);
     }
-    const ajustado = ajustarCantidad(
-      borrador,
-      // Pregunta general por una familia ("¿vendéis soportes?"): sin tarjetas de
-      // compra, aunque el modelo haya buscado por su cuenta (ver bloque CATÁLOGO).
-      repartirTarjetas(tarjetasFijas.length ? tarjetasFijas : tarjetasParaRespuesta(borrador, catalogoSinTarjetas ? [] : collected, message)),
-      message
-    );
+    // Pregunta general por una familia ("¿vendéis soportes?"): sin tarjetas de
+    // compra, aunque el modelo haya buscado por su cuenta (ver bloque CATÁLOGO).
+    let tarjetas = tarjetasFijas.length ? tarjetasFijas : tarjetasParaRespuesta(borrador, catalogoSinTarjetas ? [] : collected, message);
+    // Si el modelo solo presenta la de otra marca a cero, nunca "sin stock": la
+    // que se puede comprar va delante. Visto el 15-12-2026: "¿Tenéis el 6205
+    // LLU?" → "SNR 6205 EE, sin stock", con 1.590 uds del TL 6205 2RS.
+    if (comprable && !tarjetasFijas.length && tarjetas.length && !tarjetas.some((p) => (p.stock ?? 0) > 0)) {
+      tarjetas = [comprable, ...tarjetas];
+      fraseMedidas ??= `Sí, lo tenemos: **${comprable.name}** — ${comprable.stock} uds en stock. Es la misma pieza con la nomenclatura de otra marca.`;
+    }
+    const ajustado = ajustarCantidad(borrador, repartirTarjetas(tarjetas), message);
     const productos = ajustado.productos;
     // Stock y disponibilidad SIEMPRE los reales de las tarjetas (ver variantes.ts).
     const texto = conNotaFinal(
